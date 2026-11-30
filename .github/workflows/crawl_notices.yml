@@ -2,8 +2,10 @@ name: Crawl PNU Biology Notices
 
 on:
   schedule:
-    # 매시간 정각(UTC 기준 매시 0분 = KST 기준 매시 0분)마다 자동 실행
+    # 매시 정각(00분): 전체 채널(생명과학과 + 세븐나이츠 리버스) 수집
     - cron: '0 * * * *'
+    # 매시 15분, 30분, 45분: 세븐나이츠 리버스만 단독 수집 (15분 간격)
+    - cron: '15,30,45 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -15,7 +17,7 @@ on:
           - 'false'
           - 'true'
       source:
-        description: 'Target notice source ID (e.g., biology or all)'
+        description: 'Target notice source ID (e.g., biology, sena_rebirth, or all)'
         required: false
         default: 'all'
         type: string
@@ -55,9 +57,23 @@ jobs:
         working-directory: crawler
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_SOURCE: ${{ inputs.source }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            python crawl_notices.py --source "${{ inputs.source || 'all' }}" --dry-run
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TARGET_SOURCE="${INPUT_SOURCE:-all}"
+          elif [ "$EVENT_SCHEDULE" = "15,30,45 * * * *" ]; then
+            TARGET_SOURCE="sena_rebirth"
           else
-            python crawl_notices.py --source "${{ inputs.source || 'all' }}"
+            TARGET_SOURCE="all"
+          fi
+
+          echo "Executing crawler for source='${TARGET_SOURCE}' (event=${EVENT_NAME}, schedule=${EVENT_SCHEDULE})"
+
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            python crawl_notices.py --source "$TARGET_SOURCE" --dry-run
+          else
+            python crawl_notices.py --source "$TARGET_SOURCE"
           fi
