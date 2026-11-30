@@ -2,10 +2,10 @@ name: Crawl Notices
 
 on:
   schedule:
-    # 매시 정각(00분): 전체 채널(생명과학과 + 세븐나이츠 리버스 + 리센느) 수집
-    - cron: '0 * * * *'
-    # 매시 15분, 30분, 45분: 실시간 커뮤니티 채널(세븐나이츠 리버스 + 리센느) 15분 간격 수집
-    - cron: '15,30,45 * * * *'
+    # 매시 4분: 전체 채널(생명과학과 + 세븐나이츠 리버스 + 리센느) 수집
+    - cron: '4 * * * *'
+    # 매시 19분, 34분, 49분: 실시간 커뮤니티 채널(세븐나이츠 리버스 + 리센느) 15분 간격 수집
+    - cron: '19,34,49 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -64,7 +64,7 @@ jobs:
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TARGET_SOURCE="${INPUT_SOURCE:-all}"
-          elif [ "$EVENT_SCHEDULE" = "15,30,45 * * * *" ]; then
+          elif [ "$EVENT_SCHEDULE" = "19,34,49 * * * *" ]; then
             TARGET_SOURCE="sena_rebirth,dc_rescene"
           else
             TARGET_SOURCE="all"
