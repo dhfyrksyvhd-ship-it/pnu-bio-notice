@@ -5,7 +5,7 @@
 ## 핵심 기능
 
 - **부산대 상징색(`#003876`) 기반 Material 3 디자인** (라이트/다크 모드 자동 대응)
-- **확장형 상단 스크롤 탭 UI (`TabBar`):** `lib/core/constants/notice_sources.dart`의 `kNoticeSources` 설정 리스트만으로 알림 채널 탭과 설정 섹션이 자동 확장됩니다.
+- **확장형 상단 스크롤 탭 UI (`TabBar`):** `lib/core/constants/notice_sources.dart`의 `kNoticeSources` 설정 리스트만으로 알림 채널 탭과 설정 섹션이 자동 확장되며, 설정 화면에서 드래그 앤 드롭으로 탭 순서를 변경하거나 탭을 표시/숨김 처리할 수 있습니다.
 - **실시간 공지 목록 화면:**
   - Firestore `notices` 컬렉션 실시간 구독 (`source` 기준 필터링 및 최신순 정렬)
   - 당겨서 새로고침(Pull-to-Refresh), 제목·작성자 실시간 키워드 검색

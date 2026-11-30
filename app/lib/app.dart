@@ -3,7 +3,6 @@ import 'dart:async';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
-import 'core/constants/notice_sources.dart';
 import 'core/theme/pnu_theme.dart';
 import 'data/repositories/notice_repository.dart';
 import 'data/repositories/notification_settings_repository.dart';
@@ -11,6 +10,7 @@ import 'data/services/push_notification_service.dart';
 import 'domain/models/notice.dart';
 import 'ui/features/detail/views/notice_detail_screen.dart';
 import 'ui/features/notices/view_models/notice_interaction_controller.dart';
+import 'ui/features/notices/view_models/tab_layout_controller.dart';
 import 'ui/features/notices/views/home_screen.dart';
 import 'ui/features/settings/views/notification_settings_screen.dart';
 
@@ -21,14 +21,14 @@ class PnuNoticeApp extends StatefulWidget {
     required this.settingsRepository,
     required this.pushService,
     required this.interactionController,
-    this.sources = kNoticeSources,
+    required this.tabLayoutController,
   });
 
   final NoticeRepository noticeRepository;
   final NotificationSettingsRepository settingsRepository;
   final PushNotificationService pushService;
   final NoticeInteractionController interactionController;
-  final List<NoticeSource> sources;
+  final TabLayoutController tabLayoutController;
 
   @override
   State<PnuNoticeApp> createState() => _PnuNoticeAppState();
@@ -80,8 +80,8 @@ class _PnuNoticeAppState extends State<PnuNoticeApp> {
     navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => NotificationSettingsScreen(
-          sources: widget.sources,
           repository: widget.settingsRepository,
+          tabLayoutController: widget.tabLayoutController,
         ),
       ),
     );
@@ -97,7 +97,7 @@ class _PnuNoticeAppState extends State<PnuNoticeApp> {
       darkTheme: PnuTheme.dark(),
       themeMode: ThemeMode.system,
       home: HomeScreen(
-        sources: widget.sources,
+        tabLayoutController: widget.tabLayoutController,
         noticeRepository: widget.noticeRepository,
         interactionController: widget.interactionController,
         onOpenNotice: _openNotice,

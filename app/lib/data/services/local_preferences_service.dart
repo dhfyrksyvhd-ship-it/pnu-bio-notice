@@ -1,6 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 읽은 공지, 북마크(즐겨찾기), 알림 토픽 구독 상태를 영속화하는 로컬 저장소 래퍼.
+/// 읽은 공지, 북마크(즐겨찾기), 탭 표시 순서·숨김 목록, 알림 토픽 상태를 영속화하는 로컬 저장소 래퍼.
 class LocalPreferencesService {
   LocalPreferencesService(this._prefs);
 
@@ -8,6 +8,8 @@ class LocalPreferencesService {
 
   static const String _readNoticesKey = 'pnu_read_notice_keys_v1';
   static const String _bookmarkedNoticesKey = 'pnu_bookmarked_notice_keys_v1';
+  static const String _tabOrderKey = 'pnu_tab_order_ids_v1';
+  static const String _hiddenTabIdsKey = 'pnu_hidden_tab_ids_v1';
 
   static String _initDoneKey(String sourceId) => 'pnu_fcm_init_done_$sourceId';
   static String _channelAllKey(String sourceId) =>
@@ -45,6 +47,48 @@ class LocalPreferencesService {
       updated.toList(growable: false),
     );
     return updated;
+  }
+
+  /// 저장된 탭 표시 순서(`source.id` 리스트)를 반환합니다.
+  List<String> getTabOrder() {
+    final raw = _prefs.getStringList(_tabOrderKey);
+    if (raw == null) {
+      return const <String>[];
+    }
+    return List<String>.unmodifiable(raw);
+  }
+
+  /// 탭 표시 순서(`source.id` 리스트)를 영구 저장합니다.
+  Future<void> setTabOrder(List<String> orderedSourceIds) async {
+    final deduplicated = <String>[];
+    final seen = <String>{};
+    for (final id in orderedSourceIds) {
+      if (seen.add(id)) {
+        deduplicated.add(id);
+      }
+    }
+    await _prefs.setStringList(_tabOrderKey, deduplicated);
+  }
+
+  /// 숨김 처리된 탭 ID(`source.id` 리스트)를 반환합니다.
+  List<String> getHiddenTabIds() {
+    final raw = _prefs.getStringList(_hiddenTabIdsKey);
+    if (raw == null) {
+      return const <String>[];
+    }
+    return List<String>.unmodifiable(raw);
+  }
+
+  /// 숨김 처리된 탭 ID(`source.id` 리스트)를 영구 저장합니다.
+  Future<void> setHiddenTabIds(List<String> hiddenSourceIds) async {
+    final deduplicated = <String>[];
+    final seen = <String>{};
+    for (final id in hiddenSourceIds) {
+      if (seen.add(id)) {
+        deduplicated.add(id);
+      }
+    }
+    await _prefs.setStringList(_hiddenTabIdsKey, deduplicated);
   }
 
   bool isInitialTopicSetupDone(String sourceId) {

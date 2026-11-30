@@ -14,6 +14,7 @@ import 'data/services/firestore_notice_service.dart';
 import 'data/services/local_preferences_service.dart';
 import 'data/services/push_notification_service.dart';
 import 'ui/features/notices/view_models/notice_interaction_controller.dart';
+import 'ui/features/notices/view_models/tab_layout_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,6 +44,10 @@ Future<void> main() async {
   );
 
   final interactionController = NoticeInteractionController(noticeRepository);
+  final tabLayoutController = TabLayoutController(
+    allSources: kNoticeSources,
+    preferencesService: localPrefsService,
+  );
 
   runApp(
     PnuNoticeApp(
@@ -50,9 +55,10 @@ Future<void> main() async {
       settingsRepository: settingsRepository,
       pushService: pushService,
       interactionController: interactionController,
+      tabLayoutController: tabLayoutController,
     ),
   );
 
-  // 첫 화면 렌더링 직후 알림 권한 요청 및 기본 토픽(pnu_bio_all) 자동 구독 실행
+  // 첫 화면 렌더링 직후 알림 권한 요청 및 기본 토픽 자동 구독 실행
   unawaited(settingsRepository.ensureFirstLaunchSubscriptions(kNoticeSources));
 }

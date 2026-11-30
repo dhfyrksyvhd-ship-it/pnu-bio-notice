@@ -3,18 +3,21 @@ import 'package:flutter/foundation.dart';
 
 import '../../../../core/constants/notice_sources.dart';
 import '../../../../data/repositories/notification_settings_repository.dart';
+import '../../notices/view_models/tab_layout_controller.dart';
 
-/// 알림 설정 화면 ViewModel: 권한 상태 조회·요청 및 FCM 토픽 구독/해제 상태 관리.
+/// 알림 설정 화면 ViewModel: 탭 순서·표시 관리 및 FCM 권한·토픽 구독 상태 관리.
 class NotificationSettingsViewModel extends ChangeNotifier {
   NotificationSettingsViewModel({
-    required this.sources,
     required NotificationSettingsRepository repository,
-  }) : _repository = repository {
+    required TabLayoutController tabLayoutController,
+  }) : _repository = repository,
+       _tabLayoutController = tabLayoutController {
+    _tabLayoutController.addListener(_onTabLayoutChanged);
     _loadInitialState();
   }
 
-  final List<NoticeSource> sources;
   final NotificationSettingsRepository _repository;
+  final TabLayoutController _tabLayoutController;
 
   AuthorizationStatus _permissionStatus = AuthorizationStatus.notDetermined;
   final Set<String> _busyKeys = <String>{};
@@ -24,6 +27,12 @@ class NotificationSettingsViewModel extends ChangeNotifier {
   AuthorizationStatus get permissionStatus => _permissionStatus;
   String? get lastError => _lastError;
 
+  /// 사용자 지정 순서가 반영된 전체 채널 목록.
+  List<NoticeSource> get orderedSources => _tabLayoutController.orderedSources;
+
+  bool isTabVisible(NoticeSource source) =>
+      _tabLayoutController.isTabVisible(source.id);
+
   bool isBusy(String key) => _busyKeys.contains(key);
 
   bool isChannelAllEnabled(NoticeSource source) =>
@@ -31,6 +40,18 @@ class NotificationSettingsViewModel extends ChangeNotifier {
 
   bool isKeywordEnabled(NoticeSource source, KeywordTopicOption option) =>
       _repository.isKeywordEnabled(source, option);
+
+  Future<void> reorderTabs(int oldIndex, int newIndex) {
+    return _tabLayoutController.reorderTabs(oldIndex, newIndex);
+  }
+
+  Future<bool> setTabVisible(NoticeSource source, bool visible) {
+    return _tabLayoutController.setTabVisible(source.id, visible);
+  }
+
+  void _onTabLayoutChanged() {
+    notifyListeners();
+  }
 
   Future<void> _loadInitialState() async {
     _permissionStatus = await _repository.getPermissionStatus();
@@ -88,5 +109,11 @@ class NotificationSettingsViewModel extends ChangeNotifier {
       _busyKeys.remove(busyKey);
       notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    _tabLayoutController.removeListener(_onTabLayoutChanged);
+    super.dispose();
   }
 }

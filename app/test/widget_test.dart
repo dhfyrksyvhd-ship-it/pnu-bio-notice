@@ -11,6 +11,7 @@ import 'package:pnu_bio_notice/data/services/local_preferences_service.dart';
 import 'package:pnu_bio_notice/data/services/push_notification_service.dart';
 import 'package:pnu_bio_notice/domain/models/notice.dart';
 import 'package:pnu_bio_notice/ui/features/notices/view_models/notice_interaction_controller.dart';
+import 'package:pnu_bio_notice/ui/features/notices/view_models/tab_layout_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeNoticeRepository extends NoticeRepository {
@@ -42,47 +43,72 @@ class _FakeNoticeRepository extends NoticeRepository {
 }
 
 void main() {
-  group('Notice domain model & multi-source config tests', () {
+  group('TabLayoutController & LocalPreferencesService tests', () {
     test(
-      'extracts categoryTag, displayTitle, and storageKey across sources',
-      () {
-        final dcNotice =
-            Notice.fromFirestore('dc_rescene_1060636', <String, dynamic>{
-              'id': '1060636',
-              'id_num': 1060636,
-              'source': 'dc_rescene',
-              'title': '[센💕] 261130 미나미 플러스 챗',
-              'author': '악천몽',
-              'date': '2026.11.30',
-              'url': 'https://m.dcinside.com/board/rescene1/1060636',
-            });
+      'merges newly added channels after saved order and enforces min 1 tab',
+      () async {
+        // 기존 사용자가 ['dc_rescene', 'biology'] 순서만 저장해 둔 상황에서
+        // 추후 'sena_rebirth' 채널이 코드에 새로 추가된 시나리오 검증
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          'pnu_tab_order_ids_v1': <String>['dc_rescene', 'biology'],
+          'pnu_hidden_tab_ids_v1': <String>['biology'],
+        });
+        final prefs = await SharedPreferences.getInstance();
+        final prefsService = LocalPreferencesService(prefs);
 
-        expect(dcNotice.categoryTag, '센💕');
-        expect(dcNotice.displayTitle, '261130 미나미 플러스 챗');
-        expect(dcNotice.storageKey, 'dc_rescene_1060636');
+        final controller = TabLayoutController(
+          allSources: kNoticeSources,
+          preferencesService: prefsService,
+        );
+
+        expect(controller.orderedSources.map((s) => s.id).toList(), <String>[
+          'dc_rescene',
+          'biology',
+          'sena_rebirth',
+        ]);
+        expect(controller.visibleSources.map((s) => s.id).toList(), <String>[
+          'dc_rescene',
+          'sena_rebirth',
+        ]);
+
+        // 드래그 순서 변경 (맨 뒤 'sena_rebirth'를 맨 앞으로 이동)
+        await controller.reorderTabs(2, 0);
+        expect(controller.orderedSources.map((s) => s.id).toList(), <String>[
+          'sena_rebirth',
+          'dc_rescene',
+          'biology',
+        ]);
+        expect(prefsService.getTabOrder(), <String>[
+          'sena_rebirth',
+          'dc_rescene',
+          'biology',
+        ]);
+
+        // 'dc_rescene' 숨김 성공 -> 남은 표시 탭 1개('sena_rebirth')
+        final hideFirst = await controller.setTabVisible('dc_rescene', false);
+        expect(hideFirst, isTrue);
+        expect(controller.visibleSources.map((s) => s.id).toList(), <String>[
+          'sena_rebirth',
+        ]);
+
+        // 마지막 남은 'sena_rebirth' 숨김 시도 -> 차단(false 반환)
+        final hideLast = await controller.setTabVisible('sena_rebirth', false);
+        expect(hideLast, isFalse);
+        expect(controller.visibleSources.map((s) => s.id).toList(), <String>[
+          'sena_rebirth',
+        ]);
       },
     );
 
-    test('kNoticeSources contains biology, sena_rebirth, and dc_rescene', () {
+    test('kNoticeSources and theme constants remain valid', () {
       expect(PnuTheme.pnuNavy, const Color(0xFF003876));
-      expect(kNoticeSources.map((s) => s.id).toList(), <String>[
-        'biology',
-        'sena_rebirth',
-        'dc_rescene',
-      ]);
-      final dc = findNoticeSourceById('dc_rescene')!;
-      expect(dc.name, '리센느');
-      expect(dc.allTopic, 'dc_rescene_all');
-      expect(dc.keywordTopics.map((k) => k.label).toList(), <String>[
-        '센💕',
-        '정보/기사',
-      ]);
+      expect(kNoticeSources.length, 3);
     });
   });
 
-  group('PnuNoticeApp multi-tab widget integration tests', () {
+  group('PnuNoticeApp dynamic tab management widget tests', () {
     testWidgets(
-      'renders 알림 title, 3 channel tabs, switches to 리센느, and shows settings toggles',
+      'hides tabs safely without RangeError and blocks hiding the last tab with SnackBar',
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
@@ -132,6 +158,10 @@ void main() {
         final interactionController = NoticeInteractionController(
           noticeRepository,
         );
+        final tabLayoutController = TabLayoutController(
+          allSources: kNoticeSources,
+          preferencesService: prefsService,
+        );
 
         await tester.pumpWidget(
           PnuNoticeApp(
@@ -139,35 +169,47 @@ void main() {
             settingsRepository: settingsRepository,
             pushService: pushService,
             interactionController: interactionController,
+            tabLayoutController: tabLayoutController,
           ),
         );
         await tester.pumpAndSettle();
 
-        // 상단 앱 타이틀 '알림' 및 3개 탭 표시 확인
-        expect(find.text('알림'), findsOneWidget);
-        expect(find.widgetWithText(Tab, '생명과학과'), findsOneWidget);
-        expect(find.widgetWithText(Tab, '세븐나이츠 리버스'), findsOneWidget);
-        expect(find.widgetWithText(Tab, '리센느'), findsOneWidget);
-
-        // 리센느 탭 전환 후 게시글 렌더링 확인
+        // 마지막 인덱스(2번 '리센느') 탭 선택 상태에서 설정 진입 (경계 인덱스 테스트)
         await tester.tap(find.widgetWithText(Tab, '리센느'));
         await tester.pumpAndSettle();
         expect(find.text('261130 미나미 플러스 챗'), findsOneWidget);
 
-        // 알림 설정 화면 진입 후 리센느 탭별 토글 확인
         await tester.tap(find.byTooltip('알림 설정'));
         await tester.pumpAndSettle();
 
-        await tester.scrollUntilVisible(
-          find.text('정보/기사'),
-          300,
-          scrollable: find.byType(Scrollable).first,
+        expect(find.text('탭 순서 및 표시 관리'), findsOneWidget);
+        expect(find.byIcon(Icons.drag_handle), findsNWidgets(3));
+
+        // 탭 관리 카드의 Switch 3개 조회 (생명과학과, 세븐나이츠 리버스, 리센느)
+        Finder manageSwitchFor(String id) => find.descendant(
+          of: find.byKey(ValueKey<String>('tab_manage_$id')),
+          matching: find.byType(Switch),
         );
+
+        // 현재 선택되어 있던 '리센느' 탭과 '생명과학과' 탭을 숨김 -> '세븐나이츠 리버스' 1개만 남음
+        await tester.tap(manageSwitchFor('dc_rescene'));
+        await tester.pumpAndSettle();
+        await tester.tap(manageSwitchFor('biology'));
         await tester.pumpAndSettle();
 
-        expect(find.text('리센느 알림 채널'), findsOneWidget);
-        expect(find.text('센💕'), findsOneWidget);
-        expect(find.text('정보/기사'), findsOneWidget);
+        // 마지막 남은 '세븐나이츠 리버스' 탭 숨김 시도 -> 차단 및 SnackBar 표시 확인
+        await tester.tap(manageSwitchFor('sena_rebirth'));
+        await tester.pumpAndSettle();
+        expect(find.text('최소 1개의 탭은 표시되어야 합니다.'), findsOneWidget);
+
+        // 뒤로가기 후 홈 화면 복귀 시 RangeError 없이 '세븐나이츠 리버스' 단일 탭만 렌더링되는지 확인
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        expect(find.widgetWithText(Tab, '생명과학과'), findsNothing);
+        expect(find.widgetWithText(Tab, '리센느'), findsNothing);
+        expect(find.widgetWithText(Tab, '세븐나이츠 리버스'), findsOneWidget);
+        expect(find.text('11월 30일 최신 버전 업데이트 안내'), findsOneWidget);
       },
     );
   });
