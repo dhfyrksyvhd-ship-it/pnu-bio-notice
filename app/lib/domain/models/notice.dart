@@ -67,12 +67,12 @@ class Notice {
 
   static final RegExp _leadingBracketPattern = RegExp(r'^\[([^\]]+)\]\s*(.*)$');
   static final RegExp _artclIdInUrlPattern = RegExp(
-    r'/bbs/[^/]+/\d+/(\d+)/artclView\.do',
+    r'(?:/bbs/[^/]+/\d+/(\d+)/artclView\.do|/lounge/[^/]+/board/detail/(\d+))',
   );
 
   static String _extractIdFromUrl(String url) {
     final match = _artclIdInUrlPattern.firstMatch(url);
-    return match?.group(1) ?? url;
+    return match?.group(1) ?? match?.group(2) ?? url;
   }
 
   /// 제목 앞머리 말머리(예: `[신청안내]` -> `신청안내`) 추출.

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""CLI entrypoint for PNU notice crawling, Firestore syncing, and FCM push dispatch."""
+"""CLI entrypoint for notice crawling, Firestore syncing, and FCM push dispatch."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import logging
-import pathlib
 import sys
 
 from config import DEFAULT_SOURCE_ID, NOTICE_SOURCES, NoticeSourceConfig
-from parser import ParseReport, fetch_board_html, parse_notices_with_report
+from parser import ParseReport, collect_notices_for_source
 
 
 def _configure_console_utf8() -> None:
@@ -28,9 +27,12 @@ def _print_dry_run_report(
     as_json: bool = False,
 ) -> None:
     """Display human-readable or JSON verification report during `--dry-run`."""
+    seed_count = min(len(report.notices), source_config.seed_limit)
+
     if as_json:
         output = {
             "source": source_config.source_id,
+            "provider": source_config.provider,
             "display_name": source_config.display_name,
             "target_url": source_config.list_url,
             "stats": {
@@ -38,49 +40,63 @@ def _print_dry_run_report(
                 "skipped_header_rows": report.skipped_header_rows,
                 "skipped_pinned_rows": report.skipped_pinned_rows,
                 "skipped_invalid_rows": report.skipped_invalid_rows,
-                "extracted_general_notices": len(report.notices),
-                "initial_seed_count": min(len(report.notices), source_config.seed_limit),
+                "extracted_notices": len(report.notices),
+                "initial_seed_count": seed_count,
+                "summary_note": report.summary_note,
             },
             "notices": [n.to_dict() for n in report.notices],
         }
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return
 
-    print("=" * 84)
-    print(f"[DRY-RUN] {source_config.display_name} ({source_config.source_id})")
+    print("=" * 88)
+    print(
+        f"[DRY-RUN] {source_config.display_name} "
+        f"(source={source_config.source_id}, provider={source_config.provider})"
+    )
     print(f"대상 URL : {source_config.list_url}")
-    print("-" * 84)
+    print("-" * 88)
+    if report.summary_note:
+        print(f"게시판별 현황: {report.summary_note}")
+        print(
+            f"총 조회 피드: {report.total_rows}개 | "
+            f"선별된 게시글(feedId 내림차순): {len(report.notices)}개"
+        )
+    else:
+        print(
+            f"전체 테이블 행: {report.total_rows}개 | "
+            f"헤더(<th>) 제외: {report.skipped_header_rows}개 | "
+            f"상단 '일반공지' 제외: {report.skipped_pinned_rows}개 | "
+            f"추출된 일반 게시글: {len(report.notices)}개"
+        )
     print(
-        f"전체 테이블 행: {report.total_rows}개 | "
-        f"헤더(<th>) 제외: {report.skipped_header_rows}개 | "
-        f"상단 '일반공지' 제외: {report.skipped_pinned_rows}개 | "
-        f"추출된 일반 게시글: {len(report.notices)}개"
+        f"최초 실행 시 시드(Seed) 저장 대상: 최신 {seed_count}건 (푸시 미발송)"
     )
-    print(
-        f"최초 실행 시 시드(Seed) 저장 대상: 최신 {min(len(report.notices), source_config.seed_limit)}건 (푸시 미발송)"
-    )
-    print("=" * 84)
+    print("=" * 88)
 
     for idx, notice in enumerate(report.notices, start=1):
         attach_badge = " [첨부]" if notice.has_attachment else ""
         kw_str = ", ".join(notice.keywords) if notice.keywords else "없음"
         topics_str = ", ".join(notice.topics)
         seed_marker = (
-            "[SEED 10]" if idx <= source_config.seed_limit else "[SKIP ON SEED]"
+            f"[SEED {source_config.seed_limit}]"
+            if idx <= source_config.seed_limit
+            else "[SKIP ON SEED]"
         )
         print(
-            f"{idx:02d}. {seed_marker} ID={notice.id} | {notice.date} | {notice.author}{attach_badge}"
+            f"{idx:02d}. {seed_marker} DOC_ID={notice.doc_id} (ID={notice.id}) | "
+            f"{notice.date} | {notice.author}{attach_badge}"
         )
         print(f"    제목   : {notice.title}")
         print(f"    URL    : {notice.url}")
-        print(f"    키워드 : {kw_str} -> 발송 토픽: [{topics_str}]")
+        print(f"    분류/키워드: {kw_str} -> 발송 토픽: [{topics_str}]")
 
     if report.notices:
         sample = report.notices[0]
-        print("-" * 84)
-        print("[샘플 FCM data 페이로드 (최신 1번 공지 기준)]")
+        print("-" * 88)
+        print("[샘플 FCM data 페이로드 (최신 1번 게시글 기준)]")
         print(json.dumps(sample.to_fcm_data_payload(), ensure_ascii=False, indent=2))
-    print("=" * 84)
+    print("=" * 88)
 
 
 def _resolve_target_sources(source_arg: str) -> list[NoticeSourceConfig]:
@@ -96,17 +112,17 @@ def _resolve_target_sources(source_arg: str) -> list[NoticeSourceConfig]:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="부산대학교 학부공지사항 수집 및 Firebase Firestore/FCM 연동 스크립트"
+        description="공지사항/라운지 수집 및 Firebase Firestore/FCM 연동 스크립트"
     )
     parser.add_argument(
         "--source",
         default=DEFAULT_SOURCE_ID,
-        help=f"수집할 게시판 ID (기본값: {DEFAULT_SOURCE_ID}, 전체 실행: all)",
+        help=f"수집할 채널 ID (기본값: {DEFAULT_SOURCE_ID}, 전체 실행: all)",
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Firebase 연결 없이 실제 웹페이지 수집 및 파싱 결과만 출력합니다.",
+        help="Firebase 연결 없이 실제 페이지/API 수집 및 파싱 결과만 출력합니다.",
     )
     parser.add_argument(
         "--no-push",
@@ -148,20 +164,19 @@ def main(argv: list[str] | None = None) -> int:
         init_firebase_app(args.service_account)
 
     for source_config in target_sources:
-        if args.html_file:
-            html = pathlib.Path(args.html_file).read_text(encoding="utf-8")
-        else:
-            logging.info(
-                "[%s] 게시판 페이지 요청 중: %s",
-                source_config.source_id,
-                source_config.list_url,
-            )
-            html = fetch_board_html(source_config.list_url)
-
-        report = parse_notices_with_report(html, source_config)
+        logging.info(
+            "[%s] 데이터 수집 시작 (%s): %s",
+            source_config.source_id,
+            source_config.provider,
+            source_config.list_url,
+        )
+        report = collect_notices_for_source(
+            source_config,
+            html_file=args.html_file,
+        )
         if not report.notices:
             logging.error(
-                "[%s] 추출된 일반 공지사항이 0건입니다. 게시판 구조를 확인해주세요.",
+                "[%s] 추출된 게시글이 0건입니다. 대상 페이지/API 응답을 확인해주세요.",
                 source_config.source_id,
             )
             return 1

@@ -1,6 +1,6 @@
-# PNU Biology Notice Crawler (`/crawler`)
+# Notice Crawler (`/crawler`)
 
-부산대학교 생명과학과 학부공지사항 게시판(`https://biology.pusan.ac.kr/biology/5536/subview.do`)을 파싱하여 신규 게시글 감지 시 Firebase Firestore에 저장하고, Firebase Cloud Messaging(FCM) 토픽 푸시 알림을 발송하는 Python 수집기입니다.
+부산대학교 생명과학과 학부공지사항(`biology`) 및 네이버 게임 라운지 세븐나이츠 리버스(`sena_rebirth`: 공지사항·업데이트·개발자노트)를 수집하여 신규 글 감지 시 Firebase Firestore에 저장하고, Firebase Cloud Messaging(FCM) 토픽 푸시 알림을 발송하는 Python 수집기입니다.
 
 ## 주요 동작 규칙
 
@@ -29,8 +29,10 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# 1) Firebase 키 없이 실제 웹페이지 파싱 검증 (--dry-run)
-python crawl_notices.py --dry-run
+# 1) Firebase 키 없이 실제 웹페이지/API 파싱 검증 (--dry-run)
+python crawl_notices.py --source biology --dry-run
+python crawl_notices.py --source sena_rebirth --dry-run
+python crawl_notices.py --source all --dry-run
 
 # 2) 단위 테스트 실행
 python -m unittest discover -s . -p "test_*.py" -v

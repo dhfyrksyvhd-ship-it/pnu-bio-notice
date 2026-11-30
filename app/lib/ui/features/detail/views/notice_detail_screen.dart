@@ -106,10 +106,12 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
                 _loadingProgress = 100;
               });
             }
-            try {
-              await _webController.runJavaScript(_responsiveTableFixScript);
-            } on Object catch (_) {
-              // 외부 도메인이나 비표준 문서에서 스크립트 실행 실패 시 무시
+            if (url.contains('pusan.ac.kr')) {
+              try {
+                await _webController.runJavaScript(_responsiveTableFixScript);
+              } on Object catch (_) {
+                // 외부 도메인이나 비표준 문서에서 스크립트 실행 실패 시 무시
+              }
             }
           },
           onWebResourceError: (error) {
@@ -125,9 +127,13 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
               return NavigationDecision.prevent;
             }
 
-            // 전화, 이메일 등 비웹 스킴 처리
+            // 전화, 이메일 및 외부 앱 딥링크(intent://, navergame:// 등) 처리
             if (uri.scheme != 'http' && uri.scheme != 'https') {
-              await _launchExternally(uri);
+              if (uri.scheme == 'mailto' || uri.scheme == 'tel') {
+                await _launchExternally(uri);
+              } else {
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
+              }
               return NavigationDecision.prevent;
             }
 

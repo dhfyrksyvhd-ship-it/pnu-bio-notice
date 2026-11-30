@@ -1,7 +1,8 @@
-"""HTML fetcher and parser for PNU K2Web notice boards."""
+"""Fetcher and parser for PNU K2Web HTML boards and Naver Game Lounge JSON APIs."""
 
 from __future__ import annotations
 
+import html as html_lib
 import re
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -12,22 +13,26 @@ from bs4 import BeautifulSoup, Tag
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from config import NoticeSourceConfig
+from config import NaverLoungeBoardSpec, NoticeSourceConfig
 
 DEFAULT_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/131.0.0.0 Safari/537.36 PNUBioNoticeBot/1.0"
+        "Chrome/131.0.0.0 Safari/537.36 PNUNoticeNotifier/1.1"
     ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept": "application/json, text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
 }
+
+NAVER_LOUNGE_FEED_API_TEMPLATE = (
+    "https://comm-api.game.naver.com/nng_main/v1/community/lounge/{lounge_id}/feed"
+)
 
 
 @dataclass(frozen=True)
 class ParsedNotice:
-    """Structured notice extracted from a single general post row."""
+    """Structured notice extracted from a board post or lounge feed."""
 
     id: str
     doc_id: str
@@ -73,13 +78,14 @@ class ParsedNotice:
 
 @dataclass(frozen=True)
 class ParseReport:
-    """Detailed parsing result including exclusion statistics for verification."""
+    """Detailed parsing result including exclusion/board statistics for verification."""
 
     notices: list[ParsedNotice]
     total_rows: int
-    skipped_header_rows: int
-    skipped_pinned_rows: int
-    skipped_invalid_rows: int
+    skipped_header_rows: int = 0
+    skipped_pinned_rows: int = 0
+    skipped_invalid_rows: int = 0
+    summary_note: str = ""
 
 
 def create_http_session() -> requests.Session:
@@ -99,7 +105,7 @@ def create_http_session() -> requests.Session:
 
 
 def fetch_board_html(url: str, timeout: int = 20) -> str:
-    """Download raw HTML from the target PNU notice board URL."""
+    """Download raw HTML from a K2Web notice board URL."""
     with create_http_session() as session:
         response = session.get(url, timeout=timeout)
         response.raise_for_status()
@@ -108,7 +114,7 @@ def fetch_board_html(url: str, timeout: int = 20) -> str:
 
 
 def _normalize_whitespace(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text.replace("\xa0", " ")).strip()
 
 
 def _is_pinned_general_notice_row(row: Tag) -> bool:
@@ -127,7 +133,6 @@ def _is_pinned_general_notice_row(row: Tag) -> bool:
         if "일반공지" in num_text:
             return True
 
-    # 비표준 마크업 방어: 번호 셀이 숫자가 아니면서 행 텍스트에 '일반공지'가 포함된 경우 제외
     if num_cell:
         num_text = _normalize_whitespace(num_cell.get_text())
         if not num_text.isdigit() and "일반공지" in row.get_text():
@@ -168,7 +173,7 @@ def parse_notices_with_report(
     html: str,
     source_config: NoticeSourceConfig,
 ) -> ParseReport:
-    """Parse general notice rows while strictly excluding `<th>` headers and `일반공지`."""
+    """Parse general notice rows from K2Web HTML while excluding `<th>` and `일반공지`."""
     soup = BeautifulSoup(html, "html.parser")
     table = soup.select_one("table.board-table")
     rows = table.find_all("tr") if table else soup.find_all("tr")
@@ -182,17 +187,14 @@ def parse_notices_with_report(
     skipped_invalid_rows = 0
 
     for row in rows:
-        # 규칙 1-A: 헤더(<th>)가 포함된 행은 반드시 제외
         if row.find("th") is not None:
             skipped_header_rows += 1
             continue
 
-        # 규칙 1-B: 상단 고정 공지('일반공지') 행은 반드시 제외
         if _is_pinned_general_notice_row(row):
             skipped_pinned_rows += 1
             continue
 
-        # 규칙 2: 상세 페이지 링크(/bbs/biology/434/<ID>/artclView.do) 탐색
         matched_link: Tag | None = None
         matched_path: str | None = None
         article_id: str | None = None
@@ -238,7 +240,8 @@ def parse_notices_with_report(
         )
         date_str = _normalize_whitespace(date_cell.get_text()) if date_cell else ""
         has_attachment = bool(
-            file_cell and (file_cell.find("img") is not None or file_cell.find("a") is not None)
+            file_cell
+            and (file_cell.find("img") is not None or file_cell.find("a") is not None)
         )
 
         full_url = urljoin(source_config.base_url, matched_path)
@@ -272,3 +275,172 @@ def parse_notices_with_report(
 def parse_notices(html: str, source_config: NoticeSourceConfig) -> list[ParsedNotice]:
     """Convenience wrapper returning only the parsed general notice list."""
     return parse_notices_with_report(html, source_config).notices
+
+
+# ==============================================================================
+# Naver Game Lounge JSON API Parser
+# ==============================================================================
+
+
+def _format_naver_created_date(raw_date: str) -> str:
+    """Convert Naver Lounge `YYYYMMDDHHMMSS` timestamp string to `YYYY.MM.DD`."""
+    digits = re.sub(r"\D", "", raw_date)
+    if len(digits) >= 8:
+        return f"{digits[:4]}.{digits[4:6]}.{digits[6:8]}"
+    return raw_date.strip()
+
+
+def parse_naver_lounge_board_payload(
+    payload: dict[str, Any],
+    source_config: NoticeSourceConfig,
+    board_spec: NaverLoungeBoardSpec,
+) -> tuple[list[ParsedNotice], int, int]:
+    """Parse a single Naver Game Lounge board API JSON payload sorted by `feedId` DESC.
+
+    Returns `(selected_notices, raw_count, skipped_invalid)`.
+    Pinned flags (`pinned: true`) do NOT exclude or misorder posts because all items
+    are sorted strictly by numeric `feedId` descending before slicing `keep_latest`.
+    """
+    content = payload.get("content") or {}
+    raw_feeds = content.get("feeds") or []
+
+    parsed_board_items: list[ParsedNotice] = []
+    seen_feed_ids: set[int] = set()
+    skipped_invalid = 0
+
+    for entry in raw_feeds:
+        feed = entry.get("feed") or {}
+        raw_feed_id = feed.get("feedId") or entry.get("feedId")
+        if raw_feed_id is None:
+            skipped_invalid += 1
+            continue
+
+        try:
+            feed_id_num = int(raw_feed_id)
+        except (TypeError, ValueError):
+            skipped_invalid += 1
+            continue
+
+        if feed_id_num in seen_feed_ids:
+            continue
+        seen_feed_ids.add(feed_id_num)
+
+        raw_title = html_lib.unescape(str(feed.get("title") or ""))
+        clean_title = _normalize_whitespace(raw_title)
+        if not clean_title:
+            skipped_invalid += 1
+            continue
+
+        prefixed_title = f"{board_spec.title_prefix}{clean_title}"
+
+        user_info = entry.get("user") or {}
+        author = _normalize_whitespace(
+            str(user_info.get("nickname") or source_config.short_name)
+        )
+        date_str = _format_naver_created_date(str(feed.get("createdDate") or ""))
+
+        feed_id_str = str(feed_id_num)
+        detail_url = (
+            f"https://game.naver.com/lounge/{source_config.lounge_id}"
+            f"/board/detail/{feed_id_str}"
+        )
+
+        topics = [source_config.all_topic]
+        if board_spec.topic and board_spec.topic not in topics:
+            topics.append(board_spec.topic)
+
+        parsed_board_items.append(
+            ParsedNotice(
+                id=feed_id_str,
+                doc_id=source_config.format_doc_id(feed_id_str),
+                id_num=feed_id_num,
+                source=source_config.source_id,
+                title=prefixed_title,
+                author=author,
+                date=date_str,
+                url=detail_url,
+                has_attachment=False,
+                keywords=[board_spec.board_name],
+                topics=topics,
+            )
+        )
+
+    # 상단 고정(pinned) 순서에 영향받지 않도록 고유 숫자 feedId 내림차순으로 정렬
+    parsed_board_items.sort(key=lambda item: item.id_num, reverse=True)
+    selected = parsed_board_items[: board_spec.keep_latest]
+    return selected, len(raw_feeds), skipped_invalid
+
+
+def fetch_and_parse_naver_lounge(
+    source_config: NoticeSourceConfig,
+    timeout: int = 20,
+) -> ParseReport:
+    """Fetch all configured boards of a Naver Game Lounge and merge by `feedId` DESC."""
+    endpoint = NAVER_LOUNGE_FEED_API_TEMPLATE.format(
+        lounge_id=source_config.lounge_id
+    )
+
+    merged_by_id: dict[int, ParsedNotice] = {}
+    total_fetched = 0
+    total_invalid = 0
+    board_counts: list[str] = []
+
+    with create_http_session() as session:
+        session.headers["Referer"] = source_config.list_url
+        for board_spec in source_config.lounge_boards:
+            response = session.get(
+                endpoint,
+                params={
+                    "boardId": board_spec.board_id,
+                    "limit": board_spec.fetch_limit,
+                },
+                timeout=timeout,
+            )
+            response.raise_for_status()
+            payload = response.json()
+
+            selected, raw_count, invalid_count = parse_naver_lounge_board_payload(
+                payload,
+                source_config,
+                board_spec,
+            )
+            total_fetched += raw_count
+            total_invalid += invalid_count
+            board_counts.append(
+                f"{board_spec.board_name}(boardId={board_spec.board_id}): "
+                f"{raw_count}건 조회 -> 최신 {len(selected)}건 선별"
+            )
+
+            for item in selected:
+                merged_by_id[item.id_num] = item
+
+    # 전체 통합 리스트 역시 feedId 내림차순(최신순)으로 정렬
+    merged_notices = sorted(
+        merged_by_id.values(),
+        key=lambda item: item.id_num,
+        reverse=True,
+    )
+
+    return ParseReport(
+        notices=merged_notices,
+        total_rows=total_fetched,
+        skipped_invalid_rows=total_invalid,
+        summary_note=" | ".join(board_counts),
+    )
+
+
+def collect_notices_for_source(
+    source_config: NoticeSourceConfig,
+    *,
+    html_file: str | None = None,
+) -> ParseReport:
+    """Unified dispatcher for HTML-based boards and Naver Game Lounge API sources."""
+    if source_config.provider == "naver_lounge":
+        return fetch_and_parse_naver_lounge(source_config)
+
+    if html_file:
+        with open(html_file, encoding="utf-8") as fp:
+            html = fp.read()
+    else:
+        html = fetch_board_html(source_config.list_url)
+    return parse_notices_with_report(html, source_config)

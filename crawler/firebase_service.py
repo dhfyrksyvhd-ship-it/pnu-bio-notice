@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import datetime
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from parser import ParsedNotice
 logger = logging.getLogger(__name__)
 
 ANDROID_NOTIFICATION_CHANNEL_ID = "pnu_notice_high_importance"
+STALE_NOTICE_DAYS_THRESHOLD = 14
 
 
 @dataclass(frozen=True)
@@ -80,12 +82,32 @@ def _is_source_empty(db: firestore.Client, source_id: str) -> bool:
     return len(docs) == 0
 
 
+def _is_stale_old_post(date_str: str) -> bool:
+    """Return True if `date_str` (`YYYY.MM.DD`) is older than `STALE_NOTICE_DAYS_THRESHOLD` days.
+
+    Protects against false pushes when a deleted recent post causes an old post
+    from weeks/months ago to slide back into a board's top window.
+    """
+    normalized = date_str.strip().replace("-", ".").replace("/", ".")
+    parts = normalized.split(".")
+    if len(parts) != 3:
+        return False
+    try:
+        posted_date = datetime.date(int(parts[0]), int(parts[1]), int(parts[2]))
+    except ValueError:
+        return False
+
+    kst = datetime.timezone(datetime.timedelta(hours=9))
+    today_kst = datetime.datetime.now(tz=kst).date()
+    return (today_kst - posted_date).days > STALE_NOTICE_DAYS_THRESHOLD
+
+
 def _seed_initial_notices(
     db: firestore.Client,
     notices: list[ParsedNotice],
     source_config: NoticeSourceConfig,
 ) -> int:
-    """Store up to `seed_limit` (10) latest notices without sending push notifications."""
+    """Store up to `seed_limit` latest notices without sending push notifications."""
     seed_items = notices[: source_config.seed_limit]
     if not seed_items:
         return 0
@@ -112,9 +134,9 @@ def _send_notice_push_to_topics(
     notice: ParsedNotice,
     source_config: NoticeSourceConfig,
 ) -> int:
-    """Send FCM notifications to `pnu_bio_all` and any matched keyword topics."""
+    """Send FCM notifications to `all_topic` and any matched board/keyword topics."""
     collapse_id = f"notice_{notice.doc_id}"
-    notification_title = f"[{source_config.short_name}] 새 공지사항"
+    notification_title = f"[{source_config.short_name}] 새 게시글"
     data_payload = notice.to_fcm_data_payload()
     sent_messages = 0
 
@@ -151,8 +173,8 @@ def _send_notice_push_to_topics(
         message_id = messaging.send(message)
         sent_messages += 1
         logger.info(
-            "[FCM] 발송 완료 | id=%s | topic=%s | msg_id=%s | title=%s",
-            notice.id,
+            "[FCM] 발송 완료 | doc_id=%s | topic=%s | msg_id=%s | title=%s",
+            notice.doc_id,
             topic,
             message_id,
             notice.title,
@@ -171,7 +193,7 @@ def sync_source_notices(
     db = firestore.client()
     collection_ref = db.collection(FIRESTORE_COLLECTION)
 
-    # 1. 최초 실행(해당 source 문서가 0건인 상태): 최신 10건만 시드 저장하고 푸시 생략
+    # 1. 최초 실행(해당 source 문서가 0건인 상태): 시드 저장만 수행하고 푸시는 생략
     if _is_source_empty(db, source_config.source_id):
         saved = _seed_initial_notices(db, notices, source_config)
         return SyncSummary(
@@ -191,14 +213,14 @@ def sync_source_notices(
             pushed_message_count=0,
         )
 
-    # 2. 단일 배치 조회(get_all)로 이미 저장된 게시글 ID 확인 (중복 저장·알림 원천 차단)
+    # 2. 단일 배치 조회(get_all)로 이미 저장된 문서 ID 확인 (중복 저장·알림 원천 차단)
     doc_refs = [collection_ref.document(n.doc_id) for n in notices]
     snapshots = db.get_all(doc_refs)
     existing_ids = {snap.id for snap in snapshots if snap.exists}
 
     new_notices = [n for n in notices if n.doc_id not in existing_ids]
     if not new_notices:
-        logger.info("[%s] 신규 공지사항이 없습니다.", source_config.source_id)
+        logger.info("[%s] 신규 게시글이 없습니다.", source_config.source_id)
         return SyncSummary(
             source_id=source_config.source_id,
             seeded=False,
@@ -213,16 +235,24 @@ def sync_source_notices(
 
     # 오래된 신규 글부터 순서대로 저장 및 발송하여 최신 글이 알림창 최상단에 위치하도록 처리
     for notice in reversed(new_notices):
+        is_stale = _is_stale_old_post(notice.date)
         doc_ref = collection_ref.document(notice.doc_id)
-        payload = notice.to_firestore_dict(seeded=False)
+        payload = notice.to_firestore_dict(seeded=is_stale)
         payload["crawled_at"] = firestore.SERVER_TIMESTAMP
         doc_ref.set(payload, merge=True)
         saved_count += 1
 
-        if send_push:
+        if send_push and not is_stale:
             sent = _send_notice_push_to_topics(notice, source_config)
             pushed_notice_count += 1
             pushed_message_count += sent
+        elif is_stale:
+            logger.info(
+                "[%s] 과거 게시글 재노출 감지(푸시 생략): doc_id=%s (%s)",
+                source_config.source_id,
+                notice.doc_id,
+                notice.date,
+            )
 
     return SyncSummary(
         source_id=source_config.source_id,

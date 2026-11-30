@@ -107,8 +107,8 @@ class _NotificationSettingsScreenState
                     if (ok) {
                       _showResultSnackBar(
                         enabled
-                            ? '[${option.label}] 키워드 알림을 구독했습니다.'
-                            : '[${option.label}] 키워드 알림을 해제했습니다.',
+                            ? '[${source.name} - ${option.label}] 알림을 구독했습니다.'
+                            : '[${source.name} - ${option.label}] 알림을 해제했습니다.',
                       );
                     } else {
                       _showResultSnackBar(
@@ -294,7 +294,7 @@ class _ChannelSettingsSection extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
             child: Text(
-              '관심 키워드별 알림',
+              source.subOptionsSectionTitle,
               style: theme.textTheme.labelLarge?.copyWith(
                 color: colorScheme.primary,
                 fontWeight: FontWeight.w700,
@@ -310,7 +310,7 @@ class _ChannelSettingsSection extends StatelessWidget {
                 return SwitchListTile(
                   title: Text(option.label),
                   subtitle: Text(
-                    '${option.description}\n키워드: ${option.keywords.join(", ")}',
+                    '${option.description}\n토픽: ${option.topics.join(", ")}',
                   ),
                   isThreeLine: true,
                   value: enabled,

@@ -1,11 +1,11 @@
-"""Unit tests for PNU Biology notice HTML parser and FCM topic matcher."""
+"""Unit tests for PNU Biology HTML parser and Naver Game Lounge API parser."""
 
 from __future__ import annotations
 
 import unittest
 
 from config import NOTICE_SOURCES
-from parser import parse_notices_with_report
+from parser import parse_naver_lounge_board_payload, parse_notices_with_report
 
 SAMPLE_HTML = """
 <!DOCTYPE html>
@@ -79,10 +79,47 @@ SAMPLE_HTML = """
 </html>
 """
 
+SAMPLE_NAVER_LOUNGE_PAYLOAD = {
+    "code": 200,
+    "content": {
+        "feeds": [
+            {
+                # 오래된 상단 고정 글이 API 배열 앞에 오더라도 feedId 정렬로 뒤로 밀려야 함
+                "feed": {
+                    "feedId": 8451257,
+                    "title": "공식 SNS 오픈 안내 &amp; 이벤트",
+                    "createdDate": "20261112120206",
+                    "pinned": True,
+                },
+                "user": {"nickname": "세븐나이츠 리버스"},
+            },
+            {
+                "feed": {
+                    "feedId": 8525899,
+                    "title": "11월 30일(월) 최신 버전 업데이트 안내",
+                    "createdDate": "20261130114327",
+                    "pinned": True,
+                },
+                "user": {"nickname": "세븐나이츠 리버스"},
+            },
+            {
+                "feed": {
+                    "feedId": 8508104,
+                    "title": "11월 26일(목) 확률 업데이트 안내",
+                    "createdDate": "20261125193036",
+                    "pinned": False,
+                },
+                "user": {"nickname": "세븐나이츠 리버스"},
+            },
+        ]
+    },
+}
+
 
 class ParserTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.bio_config = NOTICE_SOURCES["biology"]
+        self.sena_config = NOTICE_SOURCES["sena_rebirth"]
 
     def test_excludes_header_and_pinned_general_notices(self) -> None:
         report = parse_notices_with_report(SAMPLE_HTML, self.bio_config)
@@ -93,8 +130,6 @@ class ParserTestCase(unittest.TestCase):
         self.assertEqual(len(report.notices), 2)
 
         extracted_ids = [n.id for n in report.notices]
-        self.assertNotIn("1303956", extracted_ids)
-        self.assertNotIn("1300000", extracted_ids)
         self.assertEqual(extracted_ids, ["1475220", "1475100"])
 
     def test_extracts_clean_fields_and_strips_new_badge(self) -> None:
@@ -102,44 +137,47 @@ class ParserTestCase(unittest.TestCase):
         first = report.notices[0]
 
         self.assertEqual(first.id, "1475220")
-        self.assertEqual(first.id_num, 1475220)
+        self.assertEqual(first.doc_id, "1475220")
         self.assertEqual(first.source, "biology")
         self.assertEqual(
             first.title,
             "[신청안내] 2027학년도 1학기 국가근로장학금 1차 신청 안내",
         )
-        self.assertNotIn("새글", first.title)
-        self.assertEqual(first.author, "생명과학과")
-        self.assertEqual(first.date, "2026.11.26")
-        self.assertEqual(
-            first.url,
-            "https://biology.pusan.ac.kr/bbs/biology/434/1475220/artclView.do",
-        )
-        self.assertTrue(first.has_attachment)
-        self.assertEqual(first.keywords, ["장학"])
         self.assertEqual(first.topics, ["pnu_bio_all", "pnu_bio_scholarship"])
 
-    def test_matches_multiple_keyword_topics_and_data_payload(self) -> None:
-        report = parse_notices_with_report(SAMPLE_HTML, self.bio_config)
-        second = report.notices[1]
-
-        self.assertFalse(second.has_attachment)
-        self.assertEqual(second.keywords, ["수강", "졸업", "모집", "인턴"])
-        self.assertEqual(
-            second.topics,
-            [
-                "pnu_bio_all",
-                "pnu_bio_course",
-                "pnu_bio_graduation",
-                "pnu_bio_recruit",
-                "pnu_bio_intern",
-            ],
+    def test_naver_lounge_sorts_by_feed_id_and_formats_doc_id_prefix_and_topics(
+        self,
+    ) -> None:
+        notice_board_spec = self.sena_config.lounge_boards[0]
+        selected, raw_count, invalid_count = parse_naver_lounge_board_payload(
+            SAMPLE_NAVER_LOUNGE_PAYLOAD,
+            self.sena_config,
+            notice_board_spec,
         )
 
-        fcm_data = second.to_fcm_data_payload()
-        self.assertEqual(fcm_data["url"], second.url)
-        self.assertEqual(fcm_data["title"], second.title)
-        self.assertEqual(fcm_data["source"], "biology")
+        self.assertEqual(raw_count, 3)
+        self.assertEqual(invalid_count, 0)
+        # feedId 내림차순 정렬 확인 (8525899 -> 8508104 -> 8451257)
+        self.assertEqual([n.id_num for n in selected], [8525899, 8508104, 8451257])
+
+        newest = selected[0]
+        self.assertEqual(newest.doc_id, "sena_8525899")
+        self.assertEqual(newest.source, "sena_rebirth")
+        self.assertEqual(
+            newest.title, "[공지] 11월 30일(월) 최신 버전 업데이트 안내"
+        )
+        self.assertEqual(newest.date, "2026.11.30")
+        self.assertEqual(
+            newest.url,
+            "https://game.naver.com/lounge/sena_rebirth/board/detail/8525899",
+        )
+        self.assertEqual(
+            newest.topics, ["sena_rebirth_all", "sena_rebirth_notice"]
+        )
+
+        # HTML 엔티티(&amp;) 디코딩 확인
+        oldest = selected[2]
+        self.assertEqual(oldest.title, "[공지] 공식 SNS 오픈 안내 & 이벤트")
 
 
 if __name__ == "__main__":

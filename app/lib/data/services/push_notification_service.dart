@@ -7,6 +7,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../../core/constants/notice_sources.dart';
 import '../../domain/models/notice.dart';
 
 const String kAndroidHighImportanceChannelId = 'pnu_notice_high_importance';
@@ -142,7 +143,8 @@ class PushNotificationService {
 
     final notification = message.notification;
     final notice = _extractNoticeFromMessage(message);
-    final title = notification?.title ?? '[생명과학과] 새 공지사항';
+    final channelName = findNoticeSourceById(notice?.source)?.name ?? '공지알리미';
+    final title = notification?.title ?? '[$channelName] 새 게시글';
     final body = notification?.body ?? notice?.title ?? '';
     if (body.isEmpty) {
       return;

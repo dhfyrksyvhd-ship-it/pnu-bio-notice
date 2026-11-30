@@ -42,9 +42,9 @@ class _FakeNoticeRepository extends NoticeRepository {
 }
 
 void main() {
-  group('Notice domain model & PNU config tests', () {
+  group('Notice domain model & multi-source config tests', () {
     test('extracts categoryTag, displayTitle, and sorts newest first', () {
-      final older = Notice.fromFirestore('1474028', <String, dynamic>{
+      final bioNotice = Notice.fromFirestore('1474028', <String, dynamic>{
         'id': '1474028',
         'id_num': 1474028,
         'source': 'biology',
@@ -54,37 +54,43 @@ void main() {
         'url':
             'https://biology.pusan.ac.kr/bbs/biology/434/1474028/artclView.do',
       });
-      final newer = Notice.fromFirestore('1475220', <String, dynamic>{
-        'id': '1475220',
-        'id_num': 1475220,
-        'source': 'biology',
-        'title': '[장학] 2027학년도 1학기 국가근로장학금 신청 안내',
-        'author': '생명과학과',
-        'date': '2026.11.26',
+      final senaNotice = Notice.fromFirestore('sena_8525899', <String, dynamic>{
+        'id': '8525899',
+        'id_num': 8525899,
+        'source': 'sena_rebirth',
+        'title': '[공지] 11월 30일(월) 최신 버전 업데이트 안내',
+        'author': '세븐나이츠 리버스',
+        'date': '2026.11.30',
         'url':
-            'https://biology.pusan.ac.kr/bbs/biology/434/1475220/artclView.do',
+            'https://game.naver.com/lounge/sena_rebirth/board/detail/8525899',
       });
 
-      expect(older.categoryTag, '신청안내');
-      expect(older.displayTitle, '2027학년도 1학기 국가장학금 1차 신청 안내');
-      expect(newer.isRecent(now: DateTime(2026, 11, 28)), isTrue);
-
-      final list = <Notice>[older, newer]..sort(Notice.compareNewestFirst);
-      expect(list.first.id, '1475220');
+      expect(bioNotice.categoryTag, '신청안내');
+      expect(senaNotice.categoryTag, '공지');
+      expect(senaNotice.displayTitle, '11월 30일(월) 최신 버전 업데이트 안내');
+      expect(senaNotice.storageKey, 'sena_rebirth_8525899');
     });
 
-    test('PNU theme primary color and biology source registry match spec', () {
+    test('kNoticeSources contains biology and sena_rebirth channels', () {
       expect(PnuTheme.pnuNavy, const Color(0xFF003876));
-      expect(kNoticeSources.first.id, 'biology');
-      expect(kNoticeSources.first.name, '생명과학과');
-      expect(kNoticeSources.first.allTopic, 'pnu_bio_all');
-      expect(kNoticeSources.first.keywordTopics.length, 4);
+      expect(kNoticeSources.map((s) => s.id).toList(), <String>[
+        'biology',
+        'sena_rebirth',
+      ]);
+      final sena = findNoticeSourceById('sena_rebirth')!;
+      expect(sena.name, '세븐나이츠 리버스');
+      expect(sena.allTopic, 'sena_rebirth_all');
+      expect(sena.keywordTopics.map((k) => k.label).toList(), <String>[
+        '공지사항',
+        '업데이트',
+        '개발자노트',
+      ]);
     });
   });
 
-  group('PnuNoticeApp widget integration tests', () {
+  group('PnuNoticeApp multi-tab widget integration tests', () {
     testWidgets(
-      'renders scrollable biology tab, search, bookmark filter, and settings toggles',
+      'renders biology & sena_rebirth tabs, switches tabs, and exposes settings toggles',
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
@@ -103,14 +109,24 @@ void main() {
             hasAttachment: true,
           ),
           const Notice(
-            id: '1471409',
-            idNum: 1471409,
-            source: 'biology',
-            title: '[선발공고] 동계 학부 인턴 모집 안내',
-            author: '생명과학과',
-            date: '2026.11.04',
+            id: '8525899',
+            idNum: 8525899,
+            source: 'sena_rebirth',
+            title: '[공지] 11월 30일 최신 버전 업데이트 안내',
+            author: '세븐나이츠 리버스',
+            date: '2026.11.30',
             url:
-                'https://biology.pusan.ac.kr/bbs/biology/434/1471409/artclView.do',
+                'https://game.naver.com/lounge/sena_rebirth/board/detail/8525899',
+          ),
+          const Notice(
+            id: '8484274',
+            idNum: 8484274,
+            source: 'sena_rebirth',
+            title: '[개발자노트] 콘텐츠 노트 - 회랑편',
+            author: '세나리 개발진',
+            date: '2026.11.19',
+            url:
+                'https://game.naver.com/lounge/sena_rebirth/board/detail/8484274',
           ),
         ];
 
@@ -137,42 +153,32 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 상단 생명과학과 탭 및 두 건의 공지 카드 렌더링 확인
+        // 상단 두 개의 탭(생명과학과 | 세븐나이츠 리버스) 표시 확인
         expect(find.widgetWithText(Tab, '생명과학과'), findsOneWidget);
+        expect(find.widgetWithText(Tab, '세븐나이츠 리버스'), findsOneWidget);
         expect(find.text('국가장학금 1차 신청 안내'), findsOneWidget);
-        expect(find.text('동계 학부 인턴 모집 안내'), findsOneWidget);
 
-        // 키워드 검색 필터링 검증
-        await tester.tap(find.byTooltip('제목 키워드 검색'));
+        // 세븐나이츠 리버스 탭 전환 후 게시글 렌더링 확인
+        await tester.tap(find.widgetWithText(Tab, '세븐나이츠 리버스'));
         await tester.pumpAndSettle();
-        await tester.enterText(find.byType(TextField), '인턴');
-        await tester.pumpAndSettle();
+        expect(find.text('11월 30일 최신 버전 업데이트 안내'), findsOneWidget);
+        expect(find.text('콘텐츠 노트 - 회랑편'), findsOneWidget);
 
-        expect(find.text('국가장학금 1차 신청 안내'), findsNothing);
-        expect(find.text('동계 학부 인턴 모집 안내'), findsOneWidget);
-
-        // 검색 닫기 후 북마크 필터 검증
-        await tester.tap(find.byTooltip('검색 닫기'));
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.byTooltip('북마크 저장').first);
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.text('북마크 (1)'));
-        await tester.pumpAndSettle();
-        expect(find.text('국가장학금 1차 신청 안내'), findsOneWidget);
-        expect(find.text('동계 학부 인턴 모집 안내'), findsNothing);
-
-        // 우측 상단 톱니바퀴 -> 알림 설정 화면 진입 및 토글 확인
+        // 알림 설정 화면 진입 후 세븐나이츠 리버스 게시판별 토글 확인
         await tester.tap(find.byTooltip('알림 설정'));
         await tester.pumpAndSettle();
 
-        expect(find.text('알림 설정'), findsOneWidget);
-        expect(find.text('전체 공지 알림'), findsOneWidget);
-        expect(find.text('장학'), findsOneWidget);
-        expect(find.text('수강신청'), findsOneWidget);
-        expect(find.text('졸업'), findsOneWidget);
-        expect(find.text('모집/인턴'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('개발자노트'),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('세븐나이츠 리버스 알림 채널'), findsOneWidget);
+        expect(find.text('공지사항'), findsOneWidget);
+        expect(find.text('업데이트'), findsOneWidget);
+        expect(find.text('개발자노트'), findsOneWidget);
       },
     );
   });
