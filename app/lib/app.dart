@@ -90,7 +90,7 @@ class _PnuNoticeAppState extends State<PnuNoticeApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '부산대 공지알리미',
+      title: '알림',
       debugShowCheckedModeBanner: false,
       navigatorKey: _navigatorKey,
       theme: PnuTheme.light(),

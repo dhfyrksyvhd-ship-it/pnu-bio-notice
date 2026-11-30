@@ -1,4 +1,4 @@
-"""Fetcher and parser for PNU K2Web HTML boards and Naver Game Lounge JSON APIs."""
+"""Fetcher and parser for PNU K2Web, Naver Game Lounge API, and DCInside galleries."""
 
 from __future__ import annotations
 
@@ -13,17 +13,42 @@ from bs4 import BeautifulSoup, Tag
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from config import NaverLoungeBoardSpec, NoticeSourceConfig
+from config import DcInsideHeadTabSpec, NaverLoungeBoardSpec, NoticeSourceConfig
 
 DEFAULT_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/131.0.0.0 Safari/537.36 PNUNoticeNotifier/1.1"
+        "Chrome/131.0.0.0 Safari/537.36"
     ),
     "Accept": "application/json, text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
 }
+
+DCINSIDE_CHROME_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": (
+        "text/html,application/xhtml+xml,application/xml;q=0.9,"
+        "image/avif,image/webp,image/apng,*/*;q=0.8"
+    ),
+    "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Sec-Ch-Ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+    "Sec-Ch-Ua-Mobile": "?0",
+    "Sec-Ch-Ua-Platform": '"Windows"',
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "same-origin",
+    "Upgrade-Insecure-Requests": "1",
+}
+
+DCINSIDE_PINNED_SUBJECTS = frozenset({"공지", "설문", "AD", "이슈"})
+DCINSIDE_PINNED_DATA_TYPES = frozenset(
+    {"icon_notice", "icon_survey", "icon_ad", "icon_issue"}
+)
 
 NAVER_LOUNGE_FEED_API_TEMPLATE = (
     "https://comm-api.game.naver.com/nng_main/v1/community/lounge/{lounge_id}/feed"
@@ -32,7 +57,7 @@ NAVER_LOUNGE_FEED_API_TEMPLATE = (
 
 @dataclass(frozen=True)
 class ParsedNotice:
-    """Structured notice extracted from a board post or lounge feed."""
+    """Structured notice extracted from a board post, lounge feed, or gallery post."""
 
     id: str
     doc_id: str
@@ -88,7 +113,9 @@ class ParseReport:
     summary_note: str = ""
 
 
-def create_http_session() -> requests.Session:
+def create_http_session(
+    extra_headers: dict[str, str] | None = None,
+) -> requests.Session:
     """Build a resilient HTTP session with automatic retries on transient errors."""
     session = requests.Session()
     retry = Retry(
@@ -101,6 +128,8 @@ def create_http_session() -> requests.Session:
     session.mount("https://", adapter)
     session.mount("http://", adapter)
     session.headers.update(DEFAULT_HEADERS)
+    if extra_headers:
+        session.headers.update(extra_headers)
     return session
 
 
@@ -295,12 +324,7 @@ def parse_naver_lounge_board_payload(
     source_config: NoticeSourceConfig,
     board_spec: NaverLoungeBoardSpec,
 ) -> tuple[list[ParsedNotice], int, int]:
-    """Parse a single Naver Game Lounge board API JSON payload sorted by `feedId` DESC.
-
-    Returns `(selected_notices, raw_count, skipped_invalid)`.
-    Pinned flags (`pinned: true`) do NOT exclude or misorder posts because all items
-    are sorted strictly by numeric `feedId` descending before slicing `keep_latest`.
-    """
+    """Parse a single Naver Game Lounge board API JSON payload sorted by `feedId` DESC."""
     content = payload.get("content") or {}
     raw_feeds = content.get("feeds") or []
 
@@ -365,7 +389,6 @@ def parse_naver_lounge_board_payload(
             )
         )
 
-    # 상단 고정(pinned) 순서에 영향받지 않도록 고유 숫자 feedId 내림차순으로 정렬
     parsed_board_items.sort(key=lambda item: item.id_num, reverse=True)
     selected = parsed_board_items[: board_spec.keep_latest]
     return selected, len(raw_feeds), skipped_invalid
@@ -414,7 +437,6 @@ def fetch_and_parse_naver_lounge(
             for item in selected:
                 merged_by_id[item.id_num] = item
 
-    # 전체 통합 리스트 역시 feedId 내림차순(최신순)으로 정렬
     merged_notices = sorted(
         merged_by_id.values(),
         key=lambda item: item.id_num,
@@ -429,14 +451,259 @@ def fetch_and_parse_naver_lounge(
     )
 
 
+# ==============================================================================
+# DCInside Minor/Regular Gallery HTML Parser
+# ==============================================================================
+
+
+def discover_dcinside_search_heads(html: str) -> dict[str, int]:
+    """Extract `{tab_label: search_head_int}` from DCInside gallery header markup."""
+    soup = BeautifulSoup(html, "html.parser")
+    mapping: dict[str, int] = {}
+    onclick_regex = re.compile(r"listSearchHead\(\s*['\"]?(\d+)['\"]?\s*\)")
+
+    for anchor in soup.select(".center_box ul li a, [onclick*='listSearchHead']"):
+        label = _normalize_whitespace(anchor.get_text(" ", strip=True))
+        onclick_val = str(anchor.get("onclick") or "")
+        match = onclick_regex.search(onclick_val)
+        if label and match:
+            mapping[label] = int(match.group(1))
+    return mapping
+
+
+def _format_dcinside_date(date_cell: Tag | None) -> str:
+    """Normalize DCInside `.gall_date` `title` or text into `YYYY.MM.DD`."""
+    if date_cell is None:
+        return ""
+    title_attr = str(date_cell.get("title") or "").strip()
+    if len(title_attr) >= 10 and title_attr[4] == "-" and title_attr[7] == "-":
+        return title_attr[:10].replace("-", ".")
+
+    raw_text = _normalize_whitespace(date_cell.get_text())
+    # e.g. "26.11.30" or "26/11/30" or "2026.11.30"
+    m_full = re.match(r"^(\d{4})[./-](\d{2})[./-](\d{2})", raw_text)
+    if m_full:
+        return f"{m_full.group(1)}.{m_full.group(2)}.{m_full.group(3)}"
+    m_short = re.match(r"^(\d{2})[./-](\d{2})[./-](\d{2})", raw_text)
+    if m_short:
+        return f"20{m_short.group(1)}.{m_short.group(2)}.{m_short.group(3)}"
+    return raw_text
+
+
+def _extract_dcinside_title(title_anchor: Tag) -> str:
+    """Extract pure DCInside post title without icon `<em>` tags or comment counts."""
+    cloned = BeautifulSoup(str(title_anchor), "html.parser")
+    anchor = cloned.find("a") or cloned
+    for junk in anchor.select("em, .blind, span.spoiler"):
+        junk.decompose()
+    return _normalize_whitespace(anchor.get_text(" ", strip=True))
+
+
+def parse_dcinside_tab_html(
+    html: str,
+    source_config: NoticeSourceConfig,
+    tab_spec: DcInsideHeadTabSpec,
+) -> tuple[list[ParsedNotice], int, int, int, int]:
+    """Parse general posts from a DCInside `search_head` tab HTML page.
+
+    Excludes `<th>` headers and pinned/special rows (`공지`, `설문`, `AD`, `이슈`),
+    then sorts strictly by numeric post number (`gall_num` / `data-no`) descending.
+    Returns `(selected, total_rows, skipped_headers, skipped_pinned, skipped_invalid)`.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    table = soup.select_one("table.gall_list")
+    rows = table.find_all("tr") if table else soup.find_all("tr")
+
+    parsed_items: list[ParsedNotice] = []
+    seen_ids: set[int] = set()
+    skipped_headers = 0
+    skipped_pinned = 0
+    skipped_invalid = 0
+
+    for row in rows:
+        if row.find("th") is not None:
+            skipped_headers += 1
+            continue
+
+        data_type = str(row.get("data-type") or "").strip()
+        row_classes = row.get("class") or []
+        if data_type in DCINSIDE_PINNED_DATA_TYPES or "notice" in row_classes:
+            skipped_pinned += 1
+            continue
+
+        subj_cell = row.select_one("td.gall_subject")
+        if subj_cell is not None:
+            inner_subj = subj_cell.select_one(".subject_inner")
+            subj_text = _normalize_whitespace(
+                (inner_subj or subj_cell).get_text()
+            )
+            if subj_text in DCINSIDE_PINNED_SUBJECTS:
+                skipped_pinned += 1
+                continue
+
+        num_cell = row.select_one("td.gall_num")
+        num_text = _normalize_whitespace(num_cell.get_text()) if num_cell else ""
+        data_no = str(row.get("data-no") or "").strip()
+
+        if num_text in DCINSIDE_PINNED_SUBJECTS or num_text == "-":
+            skipped_pinned += 1
+            continue
+
+        post_no_str = data_no if data_no.isdigit() else num_text
+        if not post_no_str.isdigit():
+            skipped_invalid += 1
+            continue
+
+        post_no = int(post_no_str)
+        if post_no in seen_ids:
+            continue
+        seen_ids.add(post_no)
+
+        title_anchor = row.select_one("td.gall_tit a:not(.reply_numbox)")
+        if title_anchor is None:
+            skipped_invalid += 1
+            continue
+
+        clean_title = _extract_dcinside_title(title_anchor)
+        if not clean_title:
+            skipped_invalid += 1
+            continue
+
+        prefixed_title = f"{tab_spec.title_prefix}{clean_title}"
+
+        writer_cell = row.select_one("td.gall_writer")
+        author = ""
+        if writer_cell is not None:
+            author = _normalize_whitespace(str(writer_cell.get("data-nick") or ""))
+            if not author:
+                nick_el = writer_cell.select_one(".nickname")
+                author = _normalize_whitespace(
+                    (nick_el or writer_cell).get_text()
+                )
+        if not author:
+            author = source_config.short_name
+
+        date_str = _format_dcinside_date(row.select_one("td.gall_date"))
+        mobile_url = (
+            f"https://m.dcinside.com/board/{source_config.dc_gallery_id}/{post_no_str}"
+        )
+
+        topics = [source_config.all_topic]
+        if tab_spec.topic and tab_spec.topic not in topics:
+            topics.append(tab_spec.topic)
+
+        parsed_items.append(
+            ParsedNotice(
+                id=post_no_str,
+                doc_id=source_config.format_doc_id(post_no_str),
+                id_num=post_no,
+                source=source_config.source_id,
+                title=prefixed_title,
+                author=author,
+                date=date_str,
+                url=mobile_url,
+                has_attachment=False,
+                keywords=[tab_spec.tab_name],
+                topics=topics,
+            )
+        )
+
+    # 고유 글 번호(gall_num) 내림차순 정렬 후 최신 N건 선별
+    parsed_items.sort(key=lambda item: item.id_num, reverse=True)
+    selected = parsed_items[: tab_spec.keep_latest]
+    return selected, len(rows), skipped_headers, skipped_pinned, skipped_invalid
+
+
+def fetch_and_parse_dcinside(
+    source_config: NoticeSourceConfig,
+    timeout: int = 20,
+) -> ParseReport:
+    """Auto-verify `search_head` tabs and collect general posts across DCInside tabs."""
+    path_prefix = "/mgallery/board/lists/" if source_config.dc_is_mgallery else "/board/lists/"
+    list_endpoint = f"https://gall.dcinside.com{path_prefix}"
+
+    merged_by_id: dict[int, ParsedNotice] = {}
+    total_rows = 0
+    total_headers = 0
+    total_pinned = 0
+    total_invalid = 0
+    tab_notes: list[str] = []
+
+    with create_http_session(DCINSIDE_CHROME_HEADERS) as session:
+        session.headers["Referer"] = source_config.list_url
+
+        # 갤러리 메인 목록을 먼저 조회해 말머리 탭 이름 기준 최신 search_head 번호를 자동 매핑
+        main_resp = session.get(
+            list_endpoint,
+            params={"id": source_config.dc_gallery_id},
+            timeout=timeout,
+        )
+        main_resp.raise_for_status()
+        main_resp.encoding = "utf-8"
+        discovered_heads = discover_dcinside_search_heads(main_resp.text)
+
+        for tab_spec in source_config.dc_head_tabs:
+            effective_head = discovered_heads.get(
+                tab_spec.tab_name,
+                tab_spec.search_head,
+            )
+            tab_resp = session.get(
+                list_endpoint,
+                params={
+                    "id": source_config.dc_gallery_id,
+                    "search_head": effective_head,
+                },
+                timeout=timeout,
+            )
+            tab_resp.raise_for_status()
+            tab_resp.encoding = "utf-8"
+
+            selected, rows, headers_cnt, pinned_cnt, invalid_cnt = (
+                parse_dcinside_tab_html(
+                    tab_resp.text,
+                    source_config,
+                    tab_spec,
+                )
+            )
+            total_rows += rows
+            total_headers += headers_cnt
+            total_pinned += pinned_cnt
+            total_invalid += invalid_cnt
+            tab_notes.append(
+                f"{tab_spec.tab_name}(search_head={effective_head}): "
+                f"고정글 {pinned_cnt}개 제외 -> 최신 {len(selected)}건 추출"
+            )
+
+            for item in selected:
+                merged_by_id[item.id_num] = item
+
+    merged_notices = sorted(
+        merged_by_id.values(),
+        key=lambda item: item.id_num,
+        reverse=True,
+    )
+
+    return ParseReport(
+        notices=merged_notices,
+        total_rows=total_rows,
+        skipped_header_rows=total_headers,
+        skipped_pinned_rows=total_pinned,
+        skipped_invalid_rows=total_invalid,
+        summary_note=" | ".join(tab_notes),
+    )
+
+
 def collect_notices_for_source(
     source_config: NoticeSourceConfig,
     *,
     html_file: str | None = None,
 ) -> ParseReport:
-    """Unified dispatcher for HTML-based boards and Naver Game Lounge API sources."""
+    """Unified dispatcher for K2Web HTML, Naver Lounge JSON API, and DCInside galleries."""
     if source_config.provider == "naver_lounge":
         return fetch_and_parse_naver_lounge(source_config)
+
+    if source_config.provider == "dcinside":
+        return fetch_and_parse_dcinside(source_config)
 
     if html_file:
         with open(html_file, encoding="utf-8") as fp:

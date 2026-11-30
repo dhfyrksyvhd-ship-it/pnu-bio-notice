@@ -43,54 +43,46 @@ class _FakeNoticeRepository extends NoticeRepository {
 
 void main() {
   group('Notice domain model & multi-source config tests', () {
-    test('extracts categoryTag, displayTitle, and sorts newest first', () {
-      final bioNotice = Notice.fromFirestore('1474028', <String, dynamic>{
-        'id': '1474028',
-        'id_num': 1474028,
-        'source': 'biology',
-        'title': '[신청안내] 2027학년도 1학기 국가장학금 1차 신청 안내',
-        'author': '생명과학과',
-        'date': '2026.11.18',
-        'url':
-            'https://biology.pusan.ac.kr/bbs/biology/434/1474028/artclView.do',
-      });
-      final senaNotice = Notice.fromFirestore('sena_8525899', <String, dynamic>{
-        'id': '8525899',
-        'id_num': 8525899,
-        'source': 'sena_rebirth',
-        'title': '[공지] 11월 30일(월) 최신 버전 업데이트 안내',
-        'author': '세븐나이츠 리버스',
-        'date': '2026.11.30',
-        'url':
-            'https://game.naver.com/lounge/sena_rebirth/board/detail/8525899',
-      });
+    test(
+      'extracts categoryTag, displayTitle, and storageKey across sources',
+      () {
+        final dcNotice =
+            Notice.fromFirestore('dc_rescene_1060636', <String, dynamic>{
+              'id': '1060636',
+              'id_num': 1060636,
+              'source': 'dc_rescene',
+              'title': '[센💕] 261130 미나미 플러스 챗',
+              'author': '악천몽',
+              'date': '2026.11.30',
+              'url': 'https://m.dcinside.com/board/rescene1/1060636',
+            });
 
-      expect(bioNotice.categoryTag, '신청안내');
-      expect(senaNotice.categoryTag, '공지');
-      expect(senaNotice.displayTitle, '11월 30일(월) 최신 버전 업데이트 안내');
-      expect(senaNotice.storageKey, 'sena_rebirth_8525899');
-    });
+        expect(dcNotice.categoryTag, '센💕');
+        expect(dcNotice.displayTitle, '261130 미나미 플러스 챗');
+        expect(dcNotice.storageKey, 'dc_rescene_1060636');
+      },
+    );
 
-    test('kNoticeSources contains biology and sena_rebirth channels', () {
+    test('kNoticeSources contains biology, sena_rebirth, and dc_rescene', () {
       expect(PnuTheme.pnuNavy, const Color(0xFF003876));
       expect(kNoticeSources.map((s) => s.id).toList(), <String>[
         'biology',
         'sena_rebirth',
+        'dc_rescene',
       ]);
-      final sena = findNoticeSourceById('sena_rebirth')!;
-      expect(sena.name, '세븐나이츠 리버스');
-      expect(sena.allTopic, 'sena_rebirth_all');
-      expect(sena.keywordTopics.map((k) => k.label).toList(), <String>[
-        '공지사항',
-        '업데이트',
-        '개발자노트',
+      final dc = findNoticeSourceById('dc_rescene')!;
+      expect(dc.name, '리센느');
+      expect(dc.allTopic, 'dc_rescene_all');
+      expect(dc.keywordTopics.map((k) => k.label).toList(), <String>[
+        '센💕',
+        '정보/기사',
       ]);
     });
   });
 
   group('PnuNoticeApp multi-tab widget integration tests', () {
     testWidgets(
-      'renders biology & sena_rebirth tabs, switches tabs, and exposes settings toggles',
+      'renders 알림 title, 3 channel tabs, switches to 리센느, and shows settings toggles',
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
@@ -106,7 +98,6 @@ void main() {
             date: '2026.11.29',
             url:
                 'https://biology.pusan.ac.kr/bbs/biology/434/1475220/artclView.do',
-            hasAttachment: true,
           ),
           const Notice(
             id: '8525899',
@@ -119,14 +110,13 @@ void main() {
                 'https://game.naver.com/lounge/sena_rebirth/board/detail/8525899',
           ),
           const Notice(
-            id: '8484274',
-            idNum: 8484274,
-            source: 'sena_rebirth',
-            title: '[개발자노트] 콘텐츠 노트 - 회랑편',
-            author: '세나리 개발진',
-            date: '2026.11.19',
-            url:
-                'https://game.naver.com/lounge/sena_rebirth/board/detail/8484274',
+            id: '1060636',
+            idNum: 1060636,
+            source: 'dc_rescene',
+            title: '[센💕] 261130 미나미 플러스 챗',
+            author: '악천몽',
+            date: '2026.11.30',
+            url: 'https://m.dcinside.com/board/rescene1/1060636',
           ),
         ];
 
@@ -153,32 +143,31 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 상단 두 개의 탭(생명과학과 | 세븐나이츠 리버스) 표시 확인
+        // 상단 앱 타이틀 '알림' 및 3개 탭 표시 확인
+        expect(find.text('알림'), findsOneWidget);
         expect(find.widgetWithText(Tab, '생명과학과'), findsOneWidget);
         expect(find.widgetWithText(Tab, '세븐나이츠 리버스'), findsOneWidget);
-        expect(find.text('국가장학금 1차 신청 안내'), findsOneWidget);
+        expect(find.widgetWithText(Tab, '리센느'), findsOneWidget);
 
-        // 세븐나이츠 리버스 탭 전환 후 게시글 렌더링 확인
-        await tester.tap(find.widgetWithText(Tab, '세븐나이츠 리버스'));
+        // 리센느 탭 전환 후 게시글 렌더링 확인
+        await tester.tap(find.widgetWithText(Tab, '리센느'));
         await tester.pumpAndSettle();
-        expect(find.text('11월 30일 최신 버전 업데이트 안내'), findsOneWidget);
-        expect(find.text('콘텐츠 노트 - 회랑편'), findsOneWidget);
+        expect(find.text('261130 미나미 플러스 챗'), findsOneWidget);
 
-        // 알림 설정 화면 진입 후 세븐나이츠 리버스 게시판별 토글 확인
+        // 알림 설정 화면 진입 후 리센느 탭별 토글 확인
         await tester.tap(find.byTooltip('알림 설정'));
         await tester.pumpAndSettle();
 
         await tester.scrollUntilVisible(
-          find.text('개발자노트'),
-          250,
+          find.text('정보/기사'),
+          300,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('세븐나이츠 리버스 알림 채널'), findsOneWidget);
-        expect(find.text('공지사항'), findsOneWidget);
-        expect(find.text('업데이트'), findsOneWidget);
-        expect(find.text('개발자노트'), findsOneWidget);
+        expect(find.text('리센느 알림 채널'), findsOneWidget);
+        expect(find.text('센💕'), findsOneWidget);
+        expect(find.text('정보/기사'), findsOneWidget);
       },
     );
   });

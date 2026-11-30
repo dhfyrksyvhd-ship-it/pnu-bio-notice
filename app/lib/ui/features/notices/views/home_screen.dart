@@ -95,10 +95,10 @@ class _HomeScreenState extends State<HomeScreen> {
               : const Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Icon(Icons.school_rounded, size: 22),
+                    Icon(Icons.notifications_active_outlined, size: 22),
                     SizedBox(width: 8),
                     Flexible(
-                      child: Text('부산대 공지알리미', overflow: TextOverflow.ellipsis),
+                      child: Text('알림', overflow: TextOverflow.ellipsis),
                     ),
                   ],
                 ),

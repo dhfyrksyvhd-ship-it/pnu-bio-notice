@@ -1,4 +1,4 @@
-"""Configuration registry for notice board sources (PNU K2Web & Naver Game Lounge) and FCM topics."""
+"""Configuration registry for notice sources (PNU K2Web, Naver Lounge, DCInside) and FCM topics."""
 
 from __future__ import annotations
 
@@ -18,6 +18,17 @@ class NaverLoungeBoardSpec:
 
 
 @dataclass(frozen=True)
+class DcInsideHeadTabSpec:
+    """Configuration for a single subject tab (`search_head`) in a DCInside gallery."""
+
+    search_head: int
+    tab_name: str
+    title_prefix: str
+    topic: str
+    keep_latest: int = 10
+
+
+@dataclass(frozen=True)
 class NoticeSourceConfig:
     """Metadata and parsing/notification rules for a notice channel."""
 
@@ -27,11 +38,14 @@ class NoticeSourceConfig:
     list_url: str
     base_url: str
     all_topic: str
-    provider: str = "pnu_k2web"  # "pnu_k2web" | "naver_lounge"
+    provider: str = "pnu_k2web"  # "pnu_k2web" | "naver_lounge" | "dcinside"
     article_link_pattern: str = ""
     keyword_topics: dict[str, str] = field(default_factory=dict)
     lounge_id: str = ""
     lounge_boards: tuple[NaverLoungeBoardSpec, ...] = ()
+    dc_gallery_id: str = ""
+    dc_is_mgallery: bool = True
+    dc_head_tabs: tuple[DcInsideHeadTabSpec, ...] = ()
     seed_limit: int = 10
     use_source_prefix_for_doc_id: bool = False
     doc_id_prefix: str = ""
@@ -106,6 +120,35 @@ NOTICE_SOURCES: dict[str, NoticeSourceConfig] = {
             ),
         ),
         seed_limit=15,
+    ),
+    "dc_rescene": NoticeSourceConfig(
+        source_id="dc_rescene",
+        short_name="리센느",
+        display_name="디시인사이드 리센느 마이너 갤러리 (센💕·정보/기사)",
+        list_url="https://gall.dcinside.com/mgallery/board/lists/?id=rescene1",
+        base_url="https://m.dcinside.com",
+        provider="dcinside",
+        all_topic="dc_rescene_all",
+        dc_gallery_id="rescene1",
+        dc_is_mgallery=True,
+        doc_id_prefix="dc_rescene_",
+        dc_head_tabs=(
+            DcInsideHeadTabSpec(
+                search_head=100,
+                tab_name="센💕",
+                title_prefix="[센💕] ",
+                topic="dc_rescene_sen",
+                keep_latest=10,
+            ),
+            DcInsideHeadTabSpec(
+                search_head=30,
+                tab_name="정보/기사",
+                title_prefix="[정보/기사] ",
+                topic="dc_rescene_info",
+                keep_latest=10,
+            ),
+        ),
+        seed_limit=20,
     ),
 }
 

@@ -42,8 +42,8 @@ class PushNotificationService {
   static const AndroidNotificationChannel _androidChannel =
       AndroidNotificationChannel(
         kAndroidHighImportanceChannelId,
-        '부산대 공지사항 알림',
-        description: '부산대학교 학부공지사항 새 글 및 관심 키워드 푸시 알림',
+        '실시간 새 글 알림',
+        description: '구독한 채널 및 세부 키워드·게시판의 새 글 푸시 알림',
         importance: Importance.max,
       );
 
@@ -143,7 +143,7 @@ class PushNotificationService {
 
     final notification = message.notification;
     final notice = _extractNoticeFromMessage(message);
-    final channelName = findNoticeSourceById(notice?.source)?.name ?? '공지알리미';
+    final channelName = findNoticeSourceById(notice?.source)?.name ?? '알림';
     final title = notification?.title ?? '[$channelName] 새 게시글';
     final body = notification?.body ?? notice?.title ?? '';
     if (body.isEmpty) {

@@ -100,14 +100,23 @@ def _print_dry_run_report(
 
 
 def _resolve_target_sources(source_arg: str) -> list[NoticeSourceConfig]:
-    if source_arg == "all":
+    cleaned = source_arg.strip()
+    if cleaned == "all":
         return list(NOTICE_SOURCES.values())
-    if source_arg not in NOTICE_SOURCES:
-        available = ", ".join(sorted(NOTICE_SOURCES.keys()))
-        raise ValueError(
-            f"알 수 없는 source '{source_arg}' 입니다. 사용 가능한 값: {available}, all"
-        )
-    return [NOTICE_SOURCES[source_arg]]
+
+    requested_ids = [part.strip() for part in cleaned.split(",") if part.strip()]
+    if not requested_ids:
+        raise ValueError("최소 1개 이상의 source ID를 지정해야 합니다.")
+
+    available = ", ".join(sorted(NOTICE_SOURCES.keys()))
+    resolved: list[NoticeSourceConfig] = []
+    for sid in requested_ids:
+        if sid not in NOTICE_SOURCES:
+            raise ValueError(
+                f"알 수 없는 source '{sid}' 입니다. 사용 가능한 값: {available}, all"
+            )
+        resolved.append(NOTICE_SOURCES[sid])
+    return resolved
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

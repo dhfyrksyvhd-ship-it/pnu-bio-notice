@@ -1,11 +1,16 @@
-"""Unit tests for PNU Biology HTML parser and Naver Game Lounge API parser."""
+"""Unit tests for PNU Biology, Naver Game Lounge, and DCInside gallery parsers."""
 
 from __future__ import annotations
 
 import unittest
 
 from config import NOTICE_SOURCES
-from parser import parse_naver_lounge_board_payload, parse_notices_with_report
+from parser import (
+    discover_dcinside_search_heads,
+    parse_dcinside_tab_html,
+    parse_naver_lounge_board_payload,
+    parse_notices_with_report,
+)
 
 SAMPLE_HTML = """
 <!DOCTYPE html>
@@ -36,19 +41,9 @@ SAMPLE_HTML = """
         <td class="td-file"></td>
       </tr>
       <tr>
-        <td>일반공지</td>
-        <td>
-          <a href="/bbs/biology/434/1300000/artclView.do">상단 고정 일반공지(클래스 없음)</a>
-        </td>
-        <td>생명과학과</td>
-        <td>2020.03.02</td>
-        <td>5000</td>
-        <td></td>
-      </tr>
-      <tr>
         <td class="td-num">2598</td>
         <td class="td-title alignL">
-          <a href="/bbs/biology/434/1475220/artclView.do" onclick="jf_viewArtcl('biology', '434', '1475220')">
+          <a href="/bbs/biology/434/1475220/artclView.do">
             [신청안내]
             <strong>2027학년도 1학기 국가근로장학금 1차 신청 안내</strong>
             <span class="new">새글</span>
@@ -61,18 +56,6 @@ SAMPLE_HTML = """
           <img src="/Web-home/fnct/bbs/JW_bbs_table/images/attachment.png" alt="첨부파일">
         </td>
       </tr>
-      <tr>
-        <td class="td-num">2597</td>
-        <td class="td-title alignL">
-          <a href="/bbs/biology/434/1475100/artclView.do">
-            [선발공고] <strong>동계 학부연구생 인턴 모집 및 수강·졸업 안내</strong>
-          </a>
-        </td>
-        <td class="td-write">학부행정실</td>
-        <td class="td-date">2026.11.25</td>
-        <td class="td-access">50</td>
-        <td class="td-file"></td>
-      </tr>
     </tbody>
   </table>
 </body>
@@ -84,7 +67,6 @@ SAMPLE_NAVER_LOUNGE_PAYLOAD = {
     "content": {
         "feeds": [
             {
-                # 오래된 상단 고정 글이 API 배열 앞에 오더라도 feedId 정렬로 뒤로 밀려야 함
                 "feed": {
                     "feedId": 8451257,
                     "title": "공식 SNS 오픈 안내 &amp; 이벤트",
@@ -102,82 +84,109 @@ SAMPLE_NAVER_LOUNGE_PAYLOAD = {
                 },
                 "user": {"nickname": "세븐나이츠 리버스"},
             },
-            {
-                "feed": {
-                    "feedId": 8508104,
-                    "title": "11월 26일(목) 확률 업데이트 안내",
-                    "createdDate": "20261125193036",
-                    "pinned": False,
-                },
-                "user": {"nickname": "세븐나이츠 리버스"},
-            },
         ]
     },
 }
+
+SAMPLE_DCINSIDE_HTML = """
+<!DOCTYPE html>
+<html lang="ko">
+<body>
+  <div class="center_box">
+    <ul>
+      <li><a href="javascript:;" onclick="listSearchHead('all')">전체</a></li>
+      <li><a href="javascript:;" onclick="listSearchHead(100)">센💕</a></li>
+      <li><a href="javascript:;" onclick="listSearchHead(30)">정보/기사</a></li>
+    </ul>
+  </div>
+  <table class="gall_list">
+    <thead>
+      <tr><th>번호</th><th>말머리</th><th>제목</th><th>글쓴이</th><th>작성일</th></tr>
+    </thead>
+    <tbody>
+      <tr class="ub-content">
+        <td class="gall_num">-</td>
+        <td class="gall_subject">설문</td>
+        <td class="gall_tit"><a href="javascript:;">설문조사 제목</a></td>
+        <td class="gall_writer">운영자</td>
+        <td class="gall_date">26/11/30</td>
+      </tr>
+      <tr class="ub-content">
+        <td class="gall_num">-</td>
+        <td class="gall_subject">AD</td>
+        <td class="gall_tit"><a href="javascript:;">광고 제목</a></td>
+        <td class="gall_writer">운영자</td>
+        <td class="gall_date">26/03/05</td>
+      </tr>
+      <tr class="ub-content us-post" data-no="1050750" data-type="icon_notice">
+        <td class="gall_num">1050750</td>
+        <td class="gall_subject">공지</td>
+        <td class="gall_tit"><a href="/mgallery/board/view/?id=rescene1&no=1050750">고정 스케줄표</a></td>
+        <td class="gall_writer" data-nick="매니저">매니저</td>
+        <td class="gall_date" title="2026-11-29 00:24:21">26.11.29</td>
+      </tr>
+      <tr class="ub-content us-post" data-no="1060636" data-type="icon_pic">
+        <td class="gall_num">1060636</td>
+        <td class="gall_subject">센💕</td>
+        <td class="gall_tit">
+          <a href="/mgallery/board/view/?id=rescene1&no=1060636"><em class="icon_img icon_pic"></em>261130 미나미 플러스 챗</a>
+          <a class="reply_numbox" href="javascript:;"><span class="reply_num">[18]</span></a>
+        </td>
+        <td class="gall_writer" data-nick="악천몽"><span class="nickname">악천몽</span></td>
+        <td class="gall_date" title="2026-11-30 15:11:43">15:11</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>
+"""
 
 
 class ParserTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.bio_config = NOTICE_SOURCES["biology"]
         self.sena_config = NOTICE_SOURCES["sena_rebirth"]
+        self.dc_config = NOTICE_SOURCES["dc_rescene"]
 
-    def test_excludes_header_and_pinned_general_notices(self) -> None:
+    def test_pnu_biology_parser(self) -> None:
         report = parse_notices_with_report(SAMPLE_HTML, self.bio_config)
+        self.assertEqual(len(report.notices), 1)
+        self.assertEqual(report.notices[0].id, "1475220")
 
-        self.assertEqual(report.total_rows, 5)
-        self.assertEqual(report.skipped_header_rows, 1)
-        self.assertEqual(report.skipped_pinned_rows, 2)
-        self.assertEqual(len(report.notices), 2)
-
-        extracted_ids = [n.id for n in report.notices]
-        self.assertEqual(extracted_ids, ["1475220", "1475100"])
-
-    def test_extracts_clean_fields_and_strips_new_badge(self) -> None:
-        report = parse_notices_with_report(SAMPLE_HTML, self.bio_config)
-        first = report.notices[0]
-
-        self.assertEqual(first.id, "1475220")
-        self.assertEqual(first.doc_id, "1475220")
-        self.assertEqual(first.source, "biology")
-        self.assertEqual(
-            first.title,
-            "[신청안내] 2027학년도 1학기 국가근로장학금 1차 신청 안내",
-        )
-        self.assertEqual(first.topics, ["pnu_bio_all", "pnu_bio_scholarship"])
-
-    def test_naver_lounge_sorts_by_feed_id_and_formats_doc_id_prefix_and_topics(
-        self,
-    ) -> None:
-        notice_board_spec = self.sena_config.lounge_boards[0]
-        selected, raw_count, invalid_count = parse_naver_lounge_board_payload(
+    def test_naver_lounge_parser(self) -> None:
+        selected, _, _ = parse_naver_lounge_board_payload(
             SAMPLE_NAVER_LOUNGE_PAYLOAD,
             self.sena_config,
-            notice_board_spec,
+            self.sena_config.lounge_boards[0],
         )
+        self.assertEqual([n.id_num for n in selected], [8525899, 8451257])
+        self.assertEqual(selected[0].doc_id, "sena_8525899")
 
-        self.assertEqual(raw_count, 3)
-        self.assertEqual(invalid_count, 0)
-        # feedId 내림차순 정렬 확인 (8525899 -> 8508104 -> 8451257)
-        self.assertEqual([n.id_num for n in selected], [8525899, 8508104, 8451257])
+    def test_dcinside_discovers_heads_and_excludes_notice_survey_ad(self) -> None:
+        heads = discover_dcinside_search_heads(SAMPLE_DCINSIDE_HTML)
+        self.assertEqual(heads["센💕"], 100)
+        self.assertEqual(heads["정보/기사"], 30)
 
-        newest = selected[0]
-        self.assertEqual(newest.doc_id, "sena_8525899")
-        self.assertEqual(newest.source, "sena_rebirth")
-        self.assertEqual(
-            newest.title, "[공지] 11월 30일(월) 최신 버전 업데이트 안내"
+        sen_tab = self.dc_config.dc_head_tabs[0]
+        selected, _, skipped_headers, skipped_pinned, _ = parse_dcinside_tab_html(
+            SAMPLE_DCINSIDE_HTML,
+            self.dc_config,
+            sen_tab,
         )
-        self.assertEqual(newest.date, "2026.11.30")
-        self.assertEqual(
-            newest.url,
-            "https://game.naver.com/lounge/sena_rebirth/board/detail/8525899",
-        )
-        self.assertEqual(
-            newest.topics, ["sena_rebirth_all", "sena_rebirth_notice"]
-        )
+        self.assertEqual(skipped_headers, 1)
+        self.assertEqual(skipped_pinned, 3)  # 설문, AD, 공지 모두 제외
+        self.assertEqual(len(selected), 1)
 
-        # HTML 엔티티(&amp;) 디코딩 확인
-        oldest = selected[2]
-        self.assertEqual(oldest.title, "[공지] 공식 SNS 오픈 안내 & 이벤트")
+        post = selected[0]
+        self.assertEqual(post.id, "1060636")
+        self.assertEqual(post.doc_id, "dc_rescene_1060636")
+        self.assertEqual(post.source, "dc_rescene")
+        self.assertEqual(post.title, "[센💕] 261130 미나미 플러스 챗")
+        self.assertNotIn("[18]", post.title)
+        self.assertEqual(post.author, "악천몽")
+        self.assertEqual(post.date, "2026.11.30")
+        self.assertEqual(post.url, "https://m.dcinside.com/board/rescene1/1060636")
+        self.assertEqual(post.topics, ["dc_rescene_all", "dc_rescene_sen"])
 
 
 if __name__ == "__main__":

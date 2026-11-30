@@ -1,10 +1,10 @@
-name: Crawl PNU Biology Notices
+name: Crawl Notices
 
 on:
   schedule:
-    # 매시 정각(00분): 전체 채널(생명과학과 + 세븐나이츠 리버스) 수집
+    # 매시 정각(00분): 전체 채널(생명과학과 + 세븐나이츠 리버스 + 리센느) 수집
     - cron: '0 * * * *'
-    # 매시 15분, 30분, 45분: 세븐나이츠 리버스만 단독 수집 (15분 간격)
+    # 매시 15분, 30분, 45분: 실시간 커뮤니티 채널(세븐나이츠 리버스 + 리센느) 15분 간격 수집
     - cron: '15,30,45 * * * *'
   workflow_dispatch:
     inputs:
@@ -17,7 +17,7 @@ on:
           - 'false'
           - 'true'
       source:
-        description: 'Target notice source ID (e.g., biology, sena_rebirth, or all)'
+        description: 'Target notice source ID (e.g., biology, sena_rebirth, dc_rescene, or all)'
         required: false
         default: 'all'
         type: string
@@ -65,7 +65,7 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TARGET_SOURCE="${INPUT_SOURCE:-all}"
           elif [ "$EVENT_SCHEDULE" = "15,30,45 * * * *" ]; then
-            TARGET_SOURCE="sena_rebirth"
+            TARGET_SOURCE="sena_rebirth,dc_rescene"
           else
             TARGET_SOURCE="all"
           fi
