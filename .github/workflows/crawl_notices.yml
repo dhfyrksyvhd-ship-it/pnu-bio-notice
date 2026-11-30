@@ -1,0 +1,63 @@
+name: Crawl PNU Biology Notices
+
+on:
+  schedule:
+    # 매시간 정각(UTC 기준 매시 0분 = KST 기준 매시 0분)마다 자동 실행
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run in dry-run mode without writing to Firestore or sending FCM'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      source:
+        description: 'Target notice source ID (e.g., biology or all)'
+        required: false
+        default: 'all'
+        type: string
+
+concurrency:
+  group: crawl-pnu-notices
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  crawl-and-notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: Asia/Seoul
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: crawler/requirements.txt
+
+      - name: Install Python dependencies
+        working-directory: crawler
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run notice crawler
+        working-directory: crawler
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python crawl_notices.py --source "${{ inputs.source || 'all' }}" --dry-run
+          else
+            python crawl_notices.py --source "${{ inputs.source || 'all' }}"
+          fi

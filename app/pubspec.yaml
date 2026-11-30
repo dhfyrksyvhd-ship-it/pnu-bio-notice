@@ -1,0 +1,28 @@
+name: pnu_bio_notice
+description: "부산대학교 생명과학과 학부공지사항 실시간 푸시 알림 및 원문 조회 모바일 앱"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  firebase_core: ^3.12.1
+  cloud_firestore: ^5.6.5
+  firebase_messaging: ^15.2.4
+  flutter_local_notifications: ^19.0.0
+  webview_flutter: ^4.10.0
+  shared_preferences: ^2.5.2
+  url_launcher: ^6.3.1
+  share_plus: ^11.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

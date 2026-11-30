@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "618511555909",
+    "project_id": "pnu-bio-notice",
+    "storage_bucket": "pnu-bio-notice.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:618511555909:android:0888504beb90a9e1a4322c",
+        "android_client_info": {
+          "package_name": "kr.ac.pusan.biology.pnu_bio_notice"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDqghAc3VdEOwekvk7h8h6Gm3TqQb7p90Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

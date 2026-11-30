@@ -1,0 +1,53 @@
+# ==============================================================================
+# PNU Bio Notice Monorepo (.gitignore)
+# ==============================================================================
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Secrets & Firebase Admin Keys (절대 커밋 금지)
+.env
+.env.*
+*service-account*.json
+*firebase-adminsdk*.json
+serviceAccountKey.json
+
+# Python (/crawler)
+__pycache__/
+*.py[cod]
+*$py.class
+crawler/.venv/
+.venv/
+venv/
+.pytest_cache/
+
+# Flutter (/app)
+app/.dart_tool/
+app/.packages
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/ios/Pods/
+app/ios/.symlinks/
+app/ios/Flutter/Flutter.framework
+app/ios/Flutter/Flutter.podspec
+app/ios/Flutter/Generated.xcconfig
+app/ios/Flutter/ephemeral/
+app/android/.gradle/
+app/android/captures/
+app/android/local.properties
+app/android/key.properties
+app/android/app/debug/
+app/android/app/profile/
+app/android/app/release/
+*.iml
+*.ipr
+*.iws
+
+# (선택) 공개 저장소일 경우 클라이언트 Firebase 설정 파일도 제외하려면 주석 해제
+# app/android/app/google-services.json
+# app/ios/Runner/GoogleService-Info.plist

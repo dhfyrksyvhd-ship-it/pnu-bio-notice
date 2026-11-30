@@ -1,0 +1,16 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 공지사항 컬렉션: 모바일 앱에서는 읽기만 허용하고, 쓰기는 서버(firebase-admin)에서만 수행
+    match /notices/{noticeId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // 그 외 모든 컬렉션 접근 차단
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

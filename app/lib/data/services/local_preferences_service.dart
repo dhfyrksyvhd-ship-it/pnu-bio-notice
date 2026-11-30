@@ -1,0 +1,77 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// 읽은 공지, 북마크(즐겨찾기), 알림 토픽 구독 상태를 영속화하는 로컬 저장소 래퍼.
+class LocalPreferencesService {
+  LocalPreferencesService(this._prefs);
+
+  final SharedPreferences _prefs;
+
+  static const String _readNoticesKey = 'pnu_read_notice_keys_v1';
+  static const String _bookmarkedNoticesKey = 'pnu_bookmarked_notice_keys_v1';
+
+  static String _initDoneKey(String sourceId) => 'pnu_fcm_init_done_$sourceId';
+  static String _channelAllKey(String sourceId) =>
+      'pnu_fcm_all_enabled_$sourceId';
+  static String _keywordOptionKey(String sourceId, String optionId) =>
+      'pnu_fcm_kw_${sourceId}_$optionId';
+
+  Set<String> getReadNoticeKeys() {
+    final list = _prefs.getStringList(_readNoticesKey) ?? const <String>[];
+    return Set<String>.from(list);
+  }
+
+  Future<Set<String>> markNoticeAsRead(String storageKey) async {
+    final updated = getReadNoticeKeys()..add(storageKey);
+    await _prefs.setStringList(
+      _readNoticesKey,
+      updated.toList(growable: false),
+    );
+    return updated;
+  }
+
+  Set<String> getBookmarkedKeys() {
+    final list =
+        _prefs.getStringList(_bookmarkedNoticesKey) ?? const <String>[];
+    return Set<String>.from(list);
+  }
+
+  Future<Set<String>> toggleBookmark(String storageKey) async {
+    final updated = getBookmarkedKeys();
+    if (!updated.remove(storageKey)) {
+      updated.add(storageKey);
+    }
+    await _prefs.setStringList(
+      _bookmarkedNoticesKey,
+      updated.toList(growable: false),
+    );
+    return updated;
+  }
+
+  bool isInitialTopicSetupDone(String sourceId) {
+    return _prefs.getBool(_initDoneKey(sourceId)) ?? false;
+  }
+
+  Future<void> markInitialTopicSetupDone(String sourceId) async {
+    await _prefs.setBool(_initDoneKey(sourceId), true);
+  }
+
+  bool isChannelAllEnabled(String sourceId, {required bool defaultValue}) {
+    return _prefs.getBool(_channelAllKey(sourceId)) ?? defaultValue;
+  }
+
+  Future<void> setChannelAllEnabled(String sourceId, bool enabled) async {
+    await _prefs.setBool(_channelAllKey(sourceId), enabled);
+  }
+
+  bool isKeywordTopicEnabled(String sourceId, String optionId) {
+    return _prefs.getBool(_keywordOptionKey(sourceId, optionId)) ?? false;
+  }
+
+  Future<void> setKeywordTopicEnabled(
+    String sourceId,
+    String optionId,
+    bool enabled,
+  ) async {
+    await _prefs.setBool(_keywordOptionKey(sourceId, optionId), enabled);
+  }
+}
