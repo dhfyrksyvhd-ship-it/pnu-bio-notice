@@ -1,13 +1,13 @@
 name: Crawl Notices
 
 on:
-  schedule:
-    # 매시 4분: 전체 채널(생명과학과 + 세븐나이츠 리버스 + 리센느) 수집
-    - cron: '4 * * * *'
-    # 매시 19분, 34분, 49분: 실시간 커뮤니티 채널(세븐나이츠 리버스 + 리센느) 15분 간격 수집
-    - cron: '19,34,49 * * * *'
   workflow_dispatch:
     inputs:
+      source:
+        description: 'Target notice source ID (e.g., all, biology, sena_rebirth, dc_rescene, or comma-separated)'
+        required: false
+        default: 'all'
+        type: string
       dry_run:
         description: 'Run in dry-run mode without writing to Firestore or sending FCM'
         required: false
@@ -16,11 +16,6 @@ on:
         options:
           - 'false'
           - 'true'
-      source:
-        description: 'Target notice source ID (e.g., biology, sena_rebirth, dc_rescene, or all)'
-        required: false
-        default: 'all'
-        type: string
 
 concurrency:
   group: crawl-pnu-notices
@@ -57,20 +52,11 @@ jobs:
         working-directory: crawler
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_SCHEDULE: ${{ github.event.schedule }}
-          INPUT_SOURCE: ${{ inputs.source }}
-          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_SOURCE: ${{ inputs.source || github.event.inputs.source || 'all' }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run || github.event.inputs.dry_run || 'false' }}
         run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            TARGET_SOURCE="${INPUT_SOURCE:-all}"
-          elif [ "$EVENT_SCHEDULE" = "19,34,49 * * * *" ]; then
-            TARGET_SOURCE="sena_rebirth,dc_rescene"
-          else
-            TARGET_SOURCE="all"
-          fi
-
-          echo "Executing crawler for source='${TARGET_SOURCE}' (event=${EVENT_NAME}, schedule=${EVENT_SCHEDULE})"
+          TARGET_SOURCE="${INPUT_SOURCE:-all}"
+          echo "Executing crawler for source='${TARGET_SOURCE}' (dry_run=${INPUT_DRY_RUN:-false})"
 
           if [ "$INPUT_DRY_RUN" = "true" ]; then
             python crawl_notices.py --source "$TARGET_SOURCE" --dry-run
