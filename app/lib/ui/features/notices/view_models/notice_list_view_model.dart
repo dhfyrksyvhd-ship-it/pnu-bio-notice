@@ -7,7 +7,8 @@ import '../../../../data/repositories/notice_repository.dart';
 import '../../../../domain/models/notice.dart';
 import 'notice_interaction_controller.dart';
 
-/// 단일 탭(`source`)의 공지 목록 스트림, 새로고침, 검색·북마크 필터를 관리하는 ViewModel.
+/// 단일 탭(`source`)의 공지 목록 스트림, 15개 단위 페이지네이션, 검색·북마크 필터 및
+/// 일괄 읽음 처리를 관리하는 ViewModel.
 class NoticeListViewModel extends ChangeNotifier {
   NoticeListViewModel({
     required this.source,
@@ -19,6 +20,9 @@ class NoticeListViewModel extends ChangeNotifier {
     _subscribeStream();
   }
 
+  /// 한 페이지당 최대 표시 게시글 수.
+  static const int pageSize = 15;
+
   final NoticeSource source;
   final NoticeRepository _repository;
   final NoticeInteractionController _interactionController;
@@ -26,41 +30,41 @@ class NoticeListViewModel extends ChangeNotifier {
   StreamSubscription<List<Notice>>? _subscription;
 
   List<Notice> _notices = const <Notice>[];
+  List<Notice> _filteredNotices = const <Notice>[];
+  List<Notice> _currentPageNotices = const <Notice>[];
+
   bool _isLoading = true;
   String? _errorMessage;
   String _searchQuery = '';
   bool _onlyBookmarked = false;
+  int _currentPage = 1;
 
   bool get isFirebaseAvailable => _repository.isFirebaseAvailable;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   List<Notice> get allNotices => _notices;
+  List<Notice> get filteredNotices => _filteredNotices;
 
-  int get unreadCount =>
-      _notices.where((n) => !_interactionController.isRead(n)).length;
+  /// 현재 페이지에 렌더링할 최대 15개의 게시글 슬라이스 (`build()` 시 재연산 없음).
+  List<Notice> get currentPageNotices => _currentPageNotices;
 
-  List<Notice> get filteredNotices {
-    final normalizedQuery = _searchQuery.trim().toLowerCase();
+  int get currentPage => _currentPage;
 
-    return _notices
-        .where((notice) {
-          if (_onlyBookmarked && !_interactionController.isBookmarked(notice)) {
-            return false;
-          }
-          if (normalizedQuery.isNotEmpty) {
-            final inTitle = notice.title.toLowerCase().contains(
-              normalizedQuery,
-            );
-            final inAuthor = notice.author.toLowerCase().contains(
-              normalizedQuery,
-            );
-            if (!inTitle && !inAuthor) {
-              return false;
-            }
-          }
-          return true;
-        })
-        .toList(growable: false);
+  int get totalPages => _filteredNotices.isEmpty
+      ? 1
+      : ((_filteredNotices.length - 1) ~/ pageSize) + 1;
+
+  bool get hasPreviousPage => _currentPage > 1;
+  bool get hasNextPage => _currentPage < totalPages;
+
+  int get unreadCount {
+    var count = 0;
+    for (final notice in _notices) {
+      if (!_interactionController.isRead(notice)) {
+        count++;
+      }
+    }
+    return count;
   }
 
   void updateFilters({
@@ -72,7 +76,68 @@ class NoticeListViewModel extends ChangeNotifier {
     }
     _searchQuery = searchQuery;
     _onlyBookmarked = onlyBookmarked;
+    _currentPage = 1;
+    _recomputePaginationCache();
     notifyListeners();
+  }
+
+  /// 지정한 페이지 번호(1-based)로 이동합니다. 페이지가 실제로 변경되면 `true`를 반환합니다.
+  bool setPage(int page) {
+    final clamped = page.clamp(1, totalPages);
+    if (clamped == _currentPage) {
+      return false;
+    }
+    _currentPage = clamped;
+    _recomputePageSliceOnly();
+    notifyListeners();
+    return true;
+  }
+
+  /// 현재 탭에 속한 모든 게시글을 일괄 읽음 처리하고 새로 읽음 처리된 개수를 반환합니다.
+  Future<int> markAllTabNoticesAsRead() {
+    return _interactionController.markAllAsRead(_notices);
+  }
+
+  void _recomputePaginationCache() {
+    final normalizedQuery = _searchQuery.trim().toLowerCase();
+
+    if (!_onlyBookmarked && normalizedQuery.isEmpty) {
+      _filteredNotices = _notices;
+    } else {
+      _filteredNotices = _notices
+          .where((notice) {
+            if (_onlyBookmarked &&
+                !_interactionController.isBookmarked(notice)) {
+              return false;
+            }
+            if (normalizedQuery.isNotEmpty) {
+              final inTitle = notice.searchableTitleLower.contains(
+                normalizedQuery,
+              );
+              final inAuthor = notice.searchableAuthorLower.contains(
+                normalizedQuery,
+              );
+              if (!inTitle && !inAuthor) {
+                return false;
+              }
+            }
+            return true;
+          })
+          .toList(growable: false);
+    }
+
+    _currentPage = _currentPage.clamp(1, totalPages);
+    _recomputePageSliceOnly();
+  }
+
+  void _recomputePageSliceOnly() {
+    if (_filteredNotices.isEmpty) {
+      _currentPageNotices = const <Notice>[];
+      return;
+    }
+    final start = (_currentPage - 1) * pageSize;
+    final end = (start + pageSize).clamp(0, _filteredNotices.length);
+    _currentPageNotices = _filteredNotices.sublist(start, end);
   }
 
   void _subscribeStream() {
@@ -94,6 +159,7 @@ class NoticeListViewModel extends ChangeNotifier {
             _notices = items;
             _isLoading = false;
             _errorMessage = null;
+            _recomputePaginationCache();
             notifyListeners();
           },
           onError: (Object error) {
@@ -112,6 +178,7 @@ class NoticeListViewModel extends ChangeNotifier {
       final freshItems = await _repository.refreshNotices(source.id);
       _notices = freshItems;
       _errorMessage = null;
+      _recomputePaginationCache();
       notifyListeners();
     } on Object catch (error) {
       _errorMessage = error.toString();
@@ -120,6 +187,11 @@ class NoticeListViewModel extends ChangeNotifier {
   }
 
   void _onInteractionChanged() {
+    // 북마크 전용 필터가 켜져 있을 때만 필터 목록을 재계산하고,
+    // 일반 읽음 변경 시에는 리스트 재할당 없이 가볍게 리빌드만 수행합니다.
+    if (_onlyBookmarked) {
+      _recomputePaginationCache();
+    }
     notifyListeners();
   }
 

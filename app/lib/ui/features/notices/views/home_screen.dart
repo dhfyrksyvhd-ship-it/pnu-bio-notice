@@ -8,7 +8,7 @@ import '../view_models/notice_interaction_controller.dart';
 import '../view_models/tab_layout_controller.dart';
 import 'notice_tab_view.dart';
 
-/// 홈 화면: 사용자 지정 순서 및 표시 여부가 반영되는 동적 `TabBar`·`TabBarView`,
+/// 홈 화면: 동적 `TabBar`·`TabBarView`, 탭별 일괄 '모두 읽음' 버튼,
 /// 제목 검색창, 북마크 필터 및 우측 상단 알림 설정 진입점을 제공합니다.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -33,6 +33,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
   final List<TabController> _retiredControllers = <TabController>[];
+  final Map<String, GlobalKey<NoticeTabViewState>> _tabKeys =
+      <String, GlobalKey<NoticeTabViewState>>{};
 
   late List<NoticeSource> _visibleSources;
   late TabController _tabController;
@@ -46,6 +48,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _visibleSources = widget.tabLayoutController.visibleSources;
+    _ensureTabKeys(_visibleSources);
     _selectedSourceId = _visibleSources.isNotEmpty
         ? _visibleSources.first.id
         : null;
@@ -77,7 +80,20 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     super.dispose();
   }
 
+  void _ensureTabKeys(List<NoticeSource> sources) {
+    for (final source in sources) {
+      _tabKeys.putIfAbsent(
+        source.id,
+        () => GlobalKey<NoticeTabViewState>(debugLabel: 'tab_${source.id}'),
+      );
+    }
+  }
+
+  /// 탭 전환 애니메이션 도중 불필요한 `setState` 호출을 배제하고 선택 ID만 갱신합니다.
   void _onTabSelectionChanged() {
+    if (_tabController.indexIsChanging) {
+      return;
+    }
     final index = _tabController.index;
     if (index >= 0 && index < _visibleSources.length) {
       _selectedSourceId = _visibleSources[index].id;
@@ -89,6 +105,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     if (nextVisible.isEmpty) {
       return;
     }
+    _ensureTabKeys(nextVisible);
 
     final previousSelectedId = _selectedSourceId;
     final previousIndex = _tabController.index;
@@ -115,7 +132,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
       setState(() {});
 
-      // TabBar/TabBarView가 새 컨트롤러로 리바인딩된 직후 이전 컨트롤러를 안전하게 해제
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_retiredControllers.remove(oldController)) {
           oldController.dispose();
@@ -139,6 +155,37 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         _searchQuery = '';
       }
     });
+  }
+
+  Future<void> _markCurrentTabAllAsRead() async {
+    if (_visibleSources.isEmpty) {
+      return;
+    }
+    final activeIndex = _tabController.index.clamp(
+      0,
+      _visibleSources.length - 1,
+    );
+    final activeSource = _visibleSources[activeIndex];
+    final tabState = _tabKeys[activeSource.id]?.currentState;
+    if (tabState == null) {
+      return;
+    }
+
+    final markedCount = await tabState.markAllTabNoticesAsRead();
+    if (!mounted) {
+      return;
+    }
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            markedCount > 0 ? '현재 탭의 글을 모두 읽음 처리했습니다.' : '읽지 않은 글이 없습니다.',
+          ),
+        ),
+      );
   }
 
   void _openLiveBoardAsWebView(NoticeSource source) {
@@ -223,7 +270,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             color: colorScheme.surface,
             child: Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               decoration: BoxDecoration(
                 border: Border(
                   bottom: BorderSide(
@@ -231,55 +278,79 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   ),
                 ),
               ),
-              child: ListenableBuilder(
-                listenable: widget.interactionController,
-                builder: (context, _) {
-                  final bookmarkCount =
-                      widget.interactionController.bookmarkedCount;
-                  return Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      ChoiceChip(
-                        label: const Text('전체 공지'),
-                        selected: !_onlyBookmarked,
-                        onSelected: (_) {
-                          setState(() {
-                            _onlyBookmarked = false;
-                          });
-                        },
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: ListenableBuilder(
+                      listenable: widget.interactionController,
+                      builder: (context, _) {
+                        final bookmarkCount =
+                            widget.interactionController.bookmarkedCount;
+                        return Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: <Widget>[
+                            ChoiceChip(
+                              label: const Text('전체 공지'),
+                              selected: !_onlyBookmarked,
+                              onSelected: (_) {
+                                setState(() {
+                                  _onlyBookmarked = false;
+                                });
+                              },
+                            ),
+                            FilterChip(
+                              avatar: Icon(
+                                _onlyBookmarked
+                                    ? Icons.bookmark_rounded
+                                    : Icons.bookmark_border_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                bookmarkCount > 0
+                                    ? '북마크 ($bookmarkCount)'
+                                    : '북마크',
+                              ),
+                              selected: _onlyBookmarked,
+                              onSelected: (selected) {
+                                setState(() {
+                                  _onlyBookmarked = selected;
+                                });
+                              },
+                            ),
+                            if (_searchQuery.trim().isNotEmpty)
+                              InputChip(
+                                label: Text('검색: ${_searchQuery.trim()}'),
+                                onDeleted: () {
+                                  setState(() {
+                                    _searchController.clear();
+                                    _searchQuery = '';
+                                  });
+                                },
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  TextButton.icon(
+                    onPressed: _markCurrentTabAllAsRead,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
                       ),
-                      FilterChip(
-                        avatar: Icon(
-                          _onlyBookmarked
-                              ? Icons.bookmark_rounded
-                              : Icons.bookmark_border_rounded,
-                          size: 18,
-                        ),
-                        label: Text(
-                          bookmarkCount > 0 ? '북마크 ($bookmarkCount)' : '북마크',
-                        ),
-                        selected: _onlyBookmarked,
-                        onSelected: (selected) {
-                          setState(() {
-                            _onlyBookmarked = selected;
-                          });
-                        },
-                      ),
-                      if (_searchQuery.trim().isNotEmpty)
-                        InputChip(
-                          label: Text('검색: ${_searchQuery.trim()}'),
-                          onDeleted: () {
-                            setState(() {
-                              _searchController.clear();
-                              _searchQuery = '';
-                            });
-                          },
-                        ),
-                    ],
-                  );
-                },
+                    ),
+                    icon: const Icon(Icons.done_all_rounded, size: 18),
+                    label: const Text(
+                      '모두 읽음',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -289,7 +360,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               children: <Widget>[
                 for (final source in _visibleSources)
                   NoticeTabView(
-                    key: ValueKey<String>('tab_${source.id}'),
+                    key: _tabKeys[source.id],
                     source: source,
                     repository: widget.noticeRepository,
                     interactionController: widget.interactionController,

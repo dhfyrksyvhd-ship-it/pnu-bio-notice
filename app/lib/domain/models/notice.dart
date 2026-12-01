@@ -1,8 +1,11 @@
-/// 학부공지사항 도메인 모델.
+/// 알림/공지사항 도메인 모델.
+///
+/// 리스트 스크롤 및 탭 스와이프 시 `build()` 내부에서 정규식이나 문자열 파싱이
+/// 반복 실행되지 않도록 파생 필드를 `late final`로 1회만 계산해 메모리에 캐싱합니다.
 library;
 
 class Notice {
-  const Notice({
+  Notice({
     required this.id,
     required this.idNum,
     required this.source,
@@ -75,24 +78,33 @@ class Notice {
     return match?.group(1) ?? match?.group(2) ?? match?.group(3) ?? url;
   }
 
-  /// 제목 앞머리 말머리(예: `[신청안내]` -> `신청안내`) 추출.
-  String? get categoryTag {
-    final match = _leadingBracketPattern.firstMatch(title);
-    return match?.group(1)?.trim();
-  }
+  /// 로컬 읽음/북마크 저장 시 소스 간 충돌을 방지하는 고유 스토리지 키 (`O(1)` 캐싱).
+  late final String storageKey = '${source}_$id';
 
-  /// 말머리를 제외한 본 제목 텍스트.
-  String get displayTitle {
-    final match = _leadingBracketPattern.firstMatch(title);
-    final stripped = match?.group(2)?.trim();
+  /// 검색 필터링 시 반복 소문자 변환을 피하기 위한 캐시 문자열.
+  late final String searchableTitleLower = title.toLowerCase();
+  late final String searchableAuthorLower = author.toLowerCase();
+
+  /// 제목 앞머리 말머리(예: `[신청안내]` -> `신청안내`) 추출 결과 캐싱.
+  late final String? categoryTag = _leadingBracketPattern
+      .firstMatch(title)
+      ?.group(1)
+      ?.trim();
+
+  /// 말머리를 제외한 본 제목 텍스트 캐싱.
+  late final String displayTitle = () {
+    final stripped = _leadingBracketPattern.firstMatch(title)?.group(2)?.trim();
     if (stripped != null && stripped.isNotEmpty) {
       return stripped;
     }
     return title;
-  }
+  }();
 
-  /// `YYYY.MM.DD` 또는 `YYYY-MM-DD` 문자열을 [DateTime]으로 파싱.
-  DateTime? get parsedDate {
+  /// 정규화된 정렬용 날짜 문자열 (`YYYY.MM.DD`).
+  late final String _normalizedSortDate = date.replaceAll('-', '.');
+
+  /// `YYYY.MM.DD` 또는 `YYYY-MM-DD` 문자열 파싱 결과 캐싱.
+  late final DateTime? parsedDate = () {
     final normalized = date.trim().replaceAll('.', '-').replaceAll('/', '-');
     final parts = normalized.split('-');
     if (parts.length != 3) {
@@ -105,9 +117,9 @@ class Notice {
       return null;
     }
     return DateTime(year, month, day);
-  }
+  }();
 
-  /// 최근 [withinDays]일 이내 등록된 새 게시글인지 여부 (`NEW` 배지 표시 기준).
+  /// 기준 날짜(`todayMidnight`) 대비 최근 [withinDays]일 이내 새 글인지 판별.
   bool isRecent({DateTime? now, int withinDays = 3}) {
     final posted = parsedDate;
     if (posted == null) {
@@ -119,14 +131,9 @@ class Notice {
     return diffDays >= -1 && diffDays <= withinDays;
   }
 
-  /// 로컬 읽음/북마크 저장 시 소스 간 충돌을 방지하는 고유 스토리지 키.
-  String get storageKey => '${source}_$id';
-
   /// 최신순 정렬 비교 함수 (`date` 내림차순 -> `idNum` 내림차순).
   static int compareNewestFirst(Notice a, Notice b) {
-    final normDateA = a.date.replaceAll('-', '.');
-    final normDateB = b.date.replaceAll('-', '.');
-    final dateCompare = normDateB.compareTo(normDateA);
+    final dateCompare = b._normalizedSortDate.compareTo(a._normalizedSortDate);
     if (dateCompare != 0) {
       return dateCompare;
     }

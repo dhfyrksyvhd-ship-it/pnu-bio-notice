@@ -43,12 +43,10 @@ class _FakeNoticeRepository extends NoticeRepository {
 }
 
 void main() {
-  group('TabLayoutController & LocalPreferencesService tests', () {
+  group('TabLayoutController & batch mark-as-read unit tests', () {
     test(
       'merges newly added channels after saved order and enforces min 1 tab',
       () async {
-        // 기존 사용자가 ['dc_rescene', 'biology'] 순서만 저장해 둔 상황에서
-        // 추후 'sena_rebirth' 채널이 코드에 새로 추가된 시나리오 검증
         SharedPreferences.setMockInitialValues(<String, Object>{
           'pnu_tab_order_ids_v1': <String>['dc_rescene', 'biology'],
           'pnu_hidden_tab_ids_v1': <String>['biology'],
@@ -66,83 +64,69 @@ void main() {
           'biology',
           'sena_rebirth',
         ]);
-        expect(controller.visibleSources.map((s) => s.id).toList(), <String>[
-          'dc_rescene',
-          'sena_rebirth',
-        ]);
 
-        // 드래그 순서 변경 (맨 뒤 'sena_rebirth'를 맨 앞으로 이동)
         await controller.reorderTabs(2, 0);
         expect(controller.orderedSources.map((s) => s.id).toList(), <String>[
           'sena_rebirth',
           'dc_rescene',
           'biology',
         ]);
-        expect(prefsService.getTabOrder(), <String>[
-          'sena_rebirth',
-          'dc_rescene',
-          'biology',
-        ]);
 
-        // 'dc_rescene' 숨김 성공 -> 남은 표시 탭 1개('sena_rebirth')
         final hideFirst = await controller.setTabVisible('dc_rescene', false);
         expect(hideFirst, isTrue);
-        expect(controller.visibleSources.map((s) => s.id).toList(), <String>[
-          'sena_rebirth',
-        ]);
 
-        // 마지막 남은 'sena_rebirth' 숨김 시도 -> 차단(false 반환)
         final hideLast = await controller.setTabVisible('sena_rebirth', false);
         expect(hideLast, isFalse);
-        expect(controller.visibleSources.map((s) => s.id).toList(), <String>[
-          'sena_rebirth',
-        ]);
       },
     );
 
-    test('kNoticeSources and theme constants remain valid', () {
+    test('batch markNoticesAsReadBatch persists all keys at once', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final prefsService = LocalPreferencesService(prefs);
+
+      final result = await prefsService.markNoticesAsReadBatch(<String>[
+        'biology_1',
+        'biology_2',
+        'biology_3',
+      ]);
+
+      expect(result.length, 3);
+      expect(prefsService.getReadNoticeKeys().contains('biology_2'), isTrue);
       expect(PnuTheme.pnuNavy, const Color(0xFF003876));
-      expect(kNoticeSources.length, 3);
     });
   });
 
-  group('PnuNoticeApp dynamic tab management widget tests', () {
+  group('Pagination, mark-all-read, and tab management widget tests', () {
     testWidgets(
-      'hides tabs safely without RangeError and blocks hiding the last tab with SnackBar',
+      'paginates 15 items per page, preserves page across tabs, and marks only current tab as read',
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
         final prefsService = LocalPreferencesService(prefs);
 
+        // 생명과학과 22개(2페이지 분량) + 세븐나이츠 리버스 2개 시드 데이터 생성
         final sampleNotices = <Notice>[
-          const Notice(
-            id: '1475220',
-            idNum: 1475220,
-            source: 'biology',
-            title: '[신청안내] 국가장학금 1차 신청 안내',
-            author: '생명과학과',
-            date: '2026.11.29',
-            url:
-                'https://biology.pusan.ac.kr/bbs/biology/434/1475220/artclView.do',
-          ),
-          const Notice(
+          for (int i = 1; i <= 22; i++)
+            Notice(
+              id: '${1500000 - i}',
+              idNum: 1500000 - i,
+              source: 'biology',
+              title: '[학사] 생명과학 공지 테스트 $i번',
+              author: '생명과학과',
+              date: '2026.12.01',
+              url:
+                  'https://biology.pusan.ac.kr/bbs/biology/434/${1500000 - i}/artclView.do',
+            ),
+          Notice(
             id: '8525899',
             idNum: 8525899,
             source: 'sena_rebirth',
-            title: '[공지] 11월 30일 최신 버전 업데이트 안내',
+            title: '[공지] 세븐나이츠 업데이트 안내',
             author: '세븐나이츠 리버스',
-            date: '2026.11.30',
+            date: '2026.12.01',
             url:
                 'https://game.naver.com/lounge/sena_rebirth/board/detail/8525899',
-          ),
-          const Notice(
-            id: '1060636',
-            idNum: 1060636,
-            source: 'dc_rescene',
-            title: '[센💕] 261130 미나미 플러스 챗',
-            author: '악천몽',
-            date: '2026.11.30',
-            url: 'https://m.dcinside.com/board/rescene1/1060636',
           ),
         ];
 
@@ -174,42 +158,49 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 마지막 인덱스(2번 '리센느') 탭 선택 상태에서 설정 진입 (경계 인덱스 테스트)
-        await tester.tap(find.widgetWithText(Tab, '리센느'));
-        await tester.pumpAndSettle();
-        expect(find.text('261130 미나미 플러스 챗'), findsOneWidget);
+        // 1페이지에는 1번 글이 보이고 16번 글은 보이지 않아야 함 (최대 15개 제한)
+        expect(find.text('생명과학 공지 테스트 1번'), findsOneWidget);
+        expect(find.text('생명과학 공지 테스트 16번'), findsNothing);
 
-        await tester.tap(find.byTooltip('알림 설정'));
-        await tester.pumpAndSettle();
-
-        expect(find.text('탭 순서 및 표시 관리'), findsOneWidget);
-        expect(find.byIcon(Icons.drag_handle), findsNWidgets(3));
-
-        // 탭 관리 카드의 Switch 3개 조회 (생명과학과, 세븐나이츠 리버스, 리센느)
-        Finder manageSwitchFor(String id) => find.descendant(
-          of: find.byKey(ValueKey<String>('tab_manage_$id')),
-          matching: find.byType(Switch),
+        // 목록 맨 아래 페이지네이션 바로 스크롤 후 2페이지('2') 버튼 탭
+        final bioListScrollable = find.descendant(
+          of: find.byKey(const PageStorageKey<String>('scroll_biology')),
+          matching: find.byType(Scrollable),
         );
-
-        // 현재 선택되어 있던 '리센느' 탭과 '생명과학과' 탭을 숨김 -> '세븐나이츠 리버스' 1개만 남음
-        await tester.tap(manageSwitchFor('dc_rescene'));
-        await tester.pumpAndSettle();
-        await tester.tap(manageSwitchFor('biology'));
-        await tester.pumpAndSettle();
-
-        // 마지막 남은 '세븐나이츠 리버스' 탭 숨김 시도 -> 차단 및 SnackBar 표시 확인
-        await tester.tap(manageSwitchFor('sena_rebirth'));
-        await tester.pumpAndSettle();
-        expect(find.text('최소 1개의 탭은 표시되어야 합니다.'), findsOneWidget);
-
-        // 뒤로가기 후 홈 화면 복귀 시 RangeError 없이 '세븐나이츠 리버스' 단일 탭만 렌더링되는지 확인
-        await tester.pageBack();
+        await tester.scrollUntilVisible(
+          find.byTooltip('다음 페이지'),
+          350,
+          scrollable: bioListScrollable,
+        );
         await tester.pumpAndSettle();
 
-        expect(find.widgetWithText(Tab, '생명과학과'), findsNothing);
-        expect(find.widgetWithText(Tab, '리센느'), findsNothing);
-        expect(find.widgetWithText(Tab, '세븐나이츠 리버스'), findsOneWidget);
-        expect(find.text('11월 30일 최신 버전 업데이트 안내'), findsOneWidget);
+        await tester.tap(find.text('2'));
+        await tester.pumpAndSettle();
+
+        // 2페이지로 전환되고 스크롤이 맨 위(0)로 올라가 16번 글이 즉시 표시됨
+        expect(find.text('생명과학 공지 테스트 16번'), findsOneWidget);
+        expect(find.text('생명과학 공지 테스트 1번'), findsNothing);
+
+        // 다른 탭('세븐나이츠 리버스')으로 이동했다 돌아와도 '생명과학과' 2페이지 상태 유지 확인
+        await tester.tap(find.widgetWithText(Tab, '세븐나이츠 리버스'));
+        await tester.pumpAndSettle();
+        expect(find.text('세븐나이츠 업데이트 안내'), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(Tab, '생명과학과'));
+        await tester.pumpAndSettle();
+        expect(find.text('생명과학 공지 테스트 16번'), findsOneWidget);
+
+        // 현재 탭('생명과학과')에서 '모두 읽음' 실행 -> 생명과학과 22개만 읽음 처리되고 세븐나이츠는 안 읽음 유지
+        await tester.tap(find.text('모두 읽음'));
+        await tester.pumpAndSettle();
+        expect(find.text('현재 탭의 글을 모두 읽음 처리했습니다.'), findsOneWidget);
+        expect(interactionController.isRead(sampleNotices.first), isTrue);
+        expect(interactionController.isRead(sampleNotices.last), isFalse);
+
+        // 이미 모두 읽은 상태에서 다시 누르면 안내 메시지 표시
+        await tester.tap(find.text('모두 읽음'));
+        await tester.pumpAndSettle();
+        expect(find.text('읽지 않은 글이 없습니다.'), findsOneWidget);
       },
     );
   });

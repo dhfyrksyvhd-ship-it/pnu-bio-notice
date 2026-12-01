@@ -23,11 +23,29 @@ class LocalPreferencesService {
   }
 
   Future<Set<String>> markNoticeAsRead(String storageKey) async {
-    final updated = getReadNoticeKeys()..add(storageKey);
-    await _prefs.setStringList(
-      _readNoticesKey,
-      updated.toList(growable: false),
-    );
+    final updated = getReadNoticeKeys();
+    if (updated.add(storageKey)) {
+      await _prefs.setStringList(
+        _readNoticesKey,
+        updated.toList(growable: false),
+      );
+    }
+    return updated;
+  }
+
+  /// 여러 게시글 키를 단 한 번의 `SharedPreferences` 쓰기로 일괄 읽음 저장합니다.
+  Future<Set<String>> markNoticesAsReadBatch(
+    Iterable<String> storageKeys,
+  ) async {
+    final updated = getReadNoticeKeys();
+    final beforeLength = updated.length;
+    updated.addAll(storageKeys);
+    if (updated.length != beforeLength) {
+      await _prefs.setStringList(
+        _readNoticesKey,
+        updated.toList(growable: false),
+      );
+    }
     return updated;
   }
 

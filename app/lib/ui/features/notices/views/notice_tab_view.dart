@@ -8,7 +8,7 @@ import '../view_models/notice_interaction_controller.dart';
 import '../view_models/notice_list_view_model.dart';
 import 'widgets/notice_card.dart';
 
-/// 단일 탭(`NoticeSource`)의 공지 리스트 뷰.
+/// 단일 탭(`NoticeSource`)의 공지 리스트 뷰 (15개 페이지네이션 + `AutomaticKeepAliveClientMixin`).
 class NoticeTabView extends StatefulWidget {
   const NoticeTabView({
     super.key,
@@ -30,15 +30,21 @@ class NoticeTabView extends StatefulWidget {
   final ValueChanged<NoticeSource> onOpenLiveBoard;
 
   @override
-  State<NoticeTabView> createState() => _NoticeTabViewState();
+  State<NoticeTabView> createState() => NoticeTabViewState();
 }
 
-class _NoticeTabViewState extends State<NoticeTabView>
+class NoticeTabViewState extends State<NoticeTabView>
     with AutomaticKeepAliveClientMixin {
   late final NoticeListViewModel _viewModel;
+  final ScrollController _scrollController = ScrollController();
 
   @override
   bool get wantKeepAlive => true;
+
+  /// 현재 탭의 모든 게시글을 일괄 읽음 처리하고 변경된 글 개수를 반환합니다.
+  Future<int> markAllTabNoticesAsRead() {
+    return _viewModel.markAllTabNoticesAsRead();
+  }
 
   @override
   void initState() {
@@ -63,13 +69,27 @@ class _NoticeTabViewState extends State<NoticeTabView>
         searchQuery: widget.searchQuery,
         onlyBookmarked: widget.onlyBookmarked,
       );
+      _scrollToTop();
     }
   }
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _viewModel.dispose();
     super.dispose();
+  }
+
+  void _scrollToTop() {
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+  }
+
+  void _handlePageSelected(int targetPage) {
+    if (_viewModel.setPage(targetPage)) {
+      _scrollToTop();
+    }
   }
 
   @override
@@ -100,12 +120,14 @@ class _NoticeTabViewState extends State<NoticeTabView>
           );
         }
 
-        final notices = _viewModel.filteredNotices;
+        final pageNotices = _viewModel.currentPageNotices;
+        final now = DateTime.now();
 
         return RefreshIndicator(
           onRefresh: _viewModel.refresh,
-          child: notices.isEmpty
+          child: pageNotices.isEmpty
               ? ListView(
+                  controller: _scrollController,
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 24,
@@ -119,44 +141,176 @@ class _NoticeTabViewState extends State<NoticeTabView>
                     ),
                   ],
                 )
-              : ListView.separated(
+              : ListView.builder(
+                  key: PageStorageKey<String>('scroll_${widget.source.id}'),
+                  controller: _scrollController,
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-                  itemCount: notices.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  // 최대 15개 게시글 + 맨 아래 페이지네이션 바 1개
+                  itemCount: pageNotices.length + 1,
                   itemBuilder: (context, index) {
-                    final notice = notices[index];
+                    if (index == pageNotices.length) {
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _PaginationBar(
+                          currentPage: _viewModel.currentPage,
+                          totalPages: _viewModel.totalPages,
+                          onPageSelected: _handlePageSelected,
+                        ),
+                      );
+                    }
+
+                    final notice = pageNotices[index];
                     final isRead = widget.interactionController.isRead(notice);
                     final isBookmarked = widget.interactionController
                         .isBookmarked(notice);
+                    final isNew = notice.isRecent(now: now);
 
-                    return NoticeCard(
-                      notice: notice,
-                      isRead: isRead,
-                      isBookmarked: isBookmarked,
-                      onTap: () => widget.onOpenNotice(notice),
-                      onToggleBookmark: () async {
-                        final added = await widget.interactionController
-                            .toggleBookmark(notice);
-                        if (!context.mounted) {
-                          return;
-                        }
-                        ScaffoldMessenger.of(context)
-                          ..hideCurrentSnackBar()
-                          ..showSnackBar(
-                            SnackBar(
-                              duration: const Duration(seconds: 1),
-                              content: Text(
-                                added ? '북마크에 추가했습니다.' : '북마크를 해제했습니다.',
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: NoticeCard(
+                        key: ValueKey<String>(notice.storageKey),
+                        notice: notice,
+                        isRead: isRead,
+                        isBookmarked: isBookmarked,
+                        isNew: isNew,
+                        onTap: () => widget.onOpenNotice(notice),
+                        onToggleBookmark: () async {
+                          final added = await widget.interactionController
+                              .toggleBookmark(notice);
+                          if (!context.mounted) {
+                            return;
+                          }
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(
+                                duration: const Duration(seconds: 1),
+                                content: Text(
+                                  added ? '북마크에 추가했습니다.' : '북마크를 해제했습니다.',
+                                ),
                               ),
-                            ),
-                          );
-                      },
+                            );
+                        },
+                      ),
                     );
                   },
                 ),
         );
       },
+    );
+  }
+}
+
+/// 목록 하단 페이지 이동 바: `<` (이전), 최대 5개 페이지 번호 버튼, `>` (다음).
+class _PaginationBar extends StatelessWidget {
+  const _PaginationBar({
+    required this.currentPage,
+    required this.totalPages,
+    required this.onPageSelected,
+  });
+
+  final int currentPage;
+  final int totalPages;
+  final ValueChanged<int> onPageSelected;
+
+  static const int _maxVisiblePages = 5;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    var startPage = (currentPage - 2).clamp(1, totalPages);
+    final endPage = (startPage + _maxVisiblePages - 1).clamp(1, totalPages);
+    if (endPage - startPage + 1 < _maxVisiblePages) {
+      startPage = (endPage - _maxVisiblePages + 1).clamp(1, totalPages);
+    }
+
+    final canGoPrevious = currentPage > 1;
+    final canGoNext = currentPage < totalPages;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          IconButton(
+            tooltip: '이전 페이지',
+            visualDensity: VisualDensity.compact,
+            onPressed: canGoPrevious
+                ? () => onPageSelected(currentPage - 1)
+                : null,
+            icon: const Icon(Icons.chevron_left_rounded),
+          ),
+          const SizedBox(width: 4),
+          for (int page = startPage; page <= endPage; page++)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: _PageNumberButton(
+                page: page,
+                isSelected: page == currentPage,
+                colorScheme: colorScheme,
+                onTap: () => onPageSelected(page),
+              ),
+            ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: '다음 페이지',
+            visualDensity: VisualDensity.compact,
+            onPressed: canGoNext ? () => onPageSelected(currentPage + 1) : null,
+            icon: const Icon(Icons.chevron_right_rounded),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PageNumberButton extends StatelessWidget {
+  const _PageNumberButton({
+    required this.page,
+    required this.isSelected,
+    required this.colorScheme,
+    required this.onTap,
+  });
+
+  final int page;
+  final bool isSelected;
+  final ColorScheme colorScheme;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: isSelected ? colorScheme.primary : Colors.transparent,
+      borderRadius: const BorderRadius.all(Radius.circular(8)),
+      child: InkWell(
+        borderRadius: const BorderRadius.all(Radius.circular(8)),
+        onTap: isSelected ? null : onTap,
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          decoration: isSelected
+              ? null
+              : BoxDecoration(
+                  borderRadius: const BorderRadius.all(Radius.circular(8)),
+                  border: Border.all(
+                    color: colorScheme.outlineVariant.withValues(alpha: 0.6),
+                  ),
+                ),
+          child: Text(
+            '$page',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+              color: isSelected
+                  ? colorScheme.onPrimary
+                  : colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -186,11 +340,11 @@ class _EmptyListContent extends StatelessWidget {
     } else if (searchQuery.trim().isNotEmpty) {
       icon = Icons.search_off_rounded;
       title = '"${searchQuery.trim()}" 검색 결과가 없습니다';
-      subtitle = '다른 키워드(예: 장학, 수강, 모집)로 검색해보세요.';
+      subtitle = '다른 키워드(예: 장학, 업데이트, 리센느)로 검색해보세요.';
     } else {
       icon = Icons.notifications_none_rounded;
-      title = '$sourceName 공지사항이 비어 있습니다';
-      subtitle = '크롤러 최초 실행 후 공지 목록이 실시간으로 표시됩니다.\n화면을 아래로 당겨 새로고침할 수 있습니다.';
+      title = '$sourceName 게시글이 비어 있습니다';
+      subtitle = '크롤러 최초 실행 후 목록이 실시간으로 표시됩니다.\n화면을 아래로 당겨 새로고침할 수 있습니다.';
     }
 
     return Column(

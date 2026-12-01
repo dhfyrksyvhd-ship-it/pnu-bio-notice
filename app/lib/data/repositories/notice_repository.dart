@@ -35,6 +35,10 @@ class NoticeRepository {
     return _preferencesService.markNoticeAsRead(notice.storageKey);
   }
 
+  Future<Set<String>> markAllAsRead(Iterable<String> storageKeys) {
+    return _preferencesService.markNoticesAsReadBatch(storageKeys);
+  }
+
   Set<String> getBookmarkedKeys() => _preferencesService.getBookmarkedKeys();
 
   Future<Set<String>> toggleBookmark(Notice notice) {
