@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html as html_lib
+import logging
 import re
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -14,6 +15,11 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from config import DcInsideHeadTabSpec, NaverLoungeBoardSpec, NoticeSourceConfig
+
+logger = logging.getLogger(__name__)
+
+# (연결 타임아웃 10초, 읽기 타임아웃 30초)
+DEFAULT_REQUEST_TIMEOUT: tuple[float, float] = (10, 30)
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -116,13 +122,17 @@ class ParseReport:
 def create_http_session(
     extra_headers: dict[str, str] | None = None,
 ) -> requests.Session:
-    """Build a resilient HTTP session with automatic retries on transient errors."""
+    """Build a resilient HTTP session with 3 retries (`backoff_factor=2`) on 5xx & timeouts."""
     session = requests.Session()
     retry = Retry(
         total=3,
-        backoff_factor=1.0,
+        connect=3,
+        read=3,
+        status=3,
+        backoff_factor=2,
         status_forcelist=(429, 500, 502, 503, 504),
-        allowed_methods=("GET",),
+        allowed_methods=frozenset({"GET"}),
+        raise_on_status=False,
     )
     adapter = HTTPAdapter(max_retries=retry)
     session.mount("https://", adapter)
@@ -133,7 +143,10 @@ def create_http_session(
     return session
 
 
-def fetch_board_html(url: str, timeout: int = 20) -> str:
+def fetch_board_html(
+    url: str,
+    timeout: float | tuple[float, float] = DEFAULT_REQUEST_TIMEOUT,
+) -> str:
     """Download raw HTML from a K2Web notice board URL."""
     with create_http_session() as session:
         response = session.get(url, timeout=timeout)
@@ -396,7 +409,7 @@ def parse_naver_lounge_board_payload(
 
 def fetch_and_parse_naver_lounge(
     source_config: NoticeSourceConfig,
-    timeout: int = 20,
+    timeout: float | tuple[float, float] = DEFAULT_REQUEST_TIMEOUT,
 ) -> ParseReport:
     """Fetch all configured boards of a Naver Game Lounge and merge by `feedId` DESC."""
     endpoint = NAVER_LOUNGE_FEED_API_TEMPLATE.format(
@@ -616,7 +629,7 @@ def parse_dcinside_tab_html(
 
 def fetch_and_parse_dcinside(
     source_config: NoticeSourceConfig,
-    timeout: int = 20,
+    timeout: float | tuple[float, float] = DEFAULT_REQUEST_TIMEOUT,
 ) -> ParseReport:
     """Auto-verify `search_head` tabs and collect general posts across DCInside tabs."""
     path_prefix = "/mgallery/board/lists/" if source_config.dc_is_mgallery else "/board/lists/"
@@ -632,15 +645,23 @@ def fetch_and_parse_dcinside(
     with create_http_session(DCINSIDE_CHROME_HEADERS) as session:
         session.headers["Referer"] = source_config.list_url
 
-        # 갤러리 메인 목록을 먼저 조회해 말머리 탭 이름 기준 최신 search_head 번호를 자동 매핑
-        main_resp = session.get(
-            list_endpoint,
-            params={"id": source_config.dc_gallery_id},
-            timeout=timeout,
-        )
-        main_resp.raise_for_status()
-        main_resp.encoding = "utf-8"
-        discovered_heads = discover_dcinside_search_heads(main_resp.text)
+        discovered_heads: dict[str, int] = {}
+        try:
+            # 갤러리 메인 목록을 먼저 조회해 말머리 탭 이름 기준 최신 search_head 번호를 자동 매핑
+            main_resp = session.get(
+                list_endpoint,
+                params={"id": source_config.dc_gallery_id},
+                timeout=timeout,
+            )
+            main_resp.raise_for_status()
+            main_resp.encoding = "utf-8"
+            discovered_heads = discover_dcinside_search_heads(main_resp.text)
+        except requests.RequestException as exc:
+            logger.warning(
+                "[%s] 메인 갤러리 탭 탐색 지연으로 기본 search_head 매핑을 사용합니다: %s",
+                source_config.source_id,
+                exc,
+            )
 
         for tab_spec in source_config.dc_head_tabs:
             effective_head = discovered_heads.get(

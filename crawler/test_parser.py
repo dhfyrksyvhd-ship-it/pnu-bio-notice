@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
+import requests
+
+import crawl_notices
 from config import NOTICE_SOURCES
 from parser import (
+    DEFAULT_REQUEST_TIMEOUT,
+    ParseReport,
+    ParsedNotice,
+    create_http_session,
     discover_dcinside_search_heads,
     parse_dcinside_tab_html,
     parse_naver_lounge_board_payload,
@@ -187,6 +195,81 @@ class ParserTestCase(unittest.TestCase):
         self.assertEqual(post.date, "2026.11.30")
         self.assertEqual(post.url, "https://m.dcinside.com/board/rescene1/1060636")
         self.assertEqual(post.topics, ["dc_rescene_all", "dc_rescene_sen"])
+
+    def test_http_session_retry_and_timeout_settings(self) -> None:
+        self.assertEqual(DEFAULT_REQUEST_TIMEOUT, (10, 30))
+        with create_http_session() as session:
+            adapter = session.get_adapter("https://")
+            retry = adapter.max_retries
+            self.assertEqual(retry.total, 3)
+            self.assertEqual(retry.connect, 3)
+            self.assertEqual(retry.read, 3)
+            self.assertEqual(retry.backoff_factor, 2)
+            for code in (500, 502, 503, 504):
+                self.assertIn(code, retry.status_forcelist)
+
+    def test_channel_isolation_continues_and_exits_zero_on_transient_timeout(
+        self,
+    ) -> None:
+        called_sources: list[str] = []
+
+        def fake_collect(source_config, *, html_file=None):
+            called_sources.append(source_config.source_id)
+            if source_config.source_id == "biology":
+                raise requests.ReadTimeout("PNU server timed out")
+            return ParseReport(
+                notices=[
+                    ParsedNotice(
+                        id="1",
+                        doc_id=source_config.format_doc_id("1"),
+                        id_num=1,
+                        source=source_config.source_id,
+                        title="테스트 제목",
+                        author="작성자",
+                        date="2026.12.02",
+                        url="https://example.com/1",
+                        has_attachment=False,
+                        keywords=[],
+                        topics=[source_config.all_topic],
+                    )
+                ],
+                total_rows=1,
+            )
+
+        with patch("crawl_notices.collect_notices_for_source", side_effect=fake_collect):
+            exit_code = crawl_notices.main(["--source", "all", "--dry-run"])
+
+        # biology 타임아웃에도 나머지 2개 채널이 끝까지 실행되고 종료 코드 0 반환
+        self.assertEqual(called_sources, ["biology", "sena_rebirth", "dc_rescene"])
+        self.assertEqual(exit_code, 0)
+
+    def test_exits_one_on_unexpected_fatal_code_error(self) -> None:
+        def fake_collect(source_config, *, html_file=None):
+            if source_config.source_id == "sena_rebirth":
+                raise RuntimeError("fatal internal bug")
+            return ParseReport(
+                notices=[
+                    ParsedNotice(
+                        id="1",
+                        doc_id=source_config.format_doc_id("1"),
+                        id_num=1,
+                        source=source_config.source_id,
+                        title="정상 글",
+                        author="작성자",
+                        date="2026.12.02",
+                        url="https://example.com/1",
+                        has_attachment=False,
+                        keywords=[],
+                        topics=[source_config.all_topic],
+                    )
+                ],
+                total_rows=1,
+            )
+
+        with patch("crawl_notices.collect_notices_for_source", side_effect=fake_collect):
+            exit_code = crawl_notices.main(["--source", "all", "--dry-run"])
+
+        self.assertEqual(exit_code, 1)
 
 
 if __name__ == "__main__":

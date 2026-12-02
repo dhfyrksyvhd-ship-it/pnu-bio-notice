@@ -8,6 +8,8 @@ import json
 import logging
 import sys
 
+import requests
+
 from config import DEFAULT_SOURCE_ID, NOTICE_SOURCES, NoticeSourceConfig
 from parser import ParseReport, collect_notices_for_source
 
@@ -18,6 +20,37 @@ def _configure_console_utf8() -> None:
         reconfigure = getattr(stream, "reconfigure", None)
         if callable(reconfigure):
             reconfigure(encoding="utf-8")
+
+
+def is_transient_network_error(exc: BaseException) -> bool:
+    """Return True if `exc` is a transient external site/network error (`[WARN]`, exit 0).
+
+    Covers `Timeout`, `ConnectionError`, `RetryError`, `ChunkedEncodingError`,
+    and HTTP 5xx / 408 / 429 / temporary upstream errors.
+    """
+    if isinstance(
+        exc,
+        (
+            requests.Timeout,
+            requests.ConnectionError,
+            requests.exceptions.RetryError,
+            requests.exceptions.ChunkedEncodingError,
+        ),
+    ):
+        return True
+
+    if isinstance(exc, requests.HTTPError):
+        resp = exc.response
+        if resp is None:
+            return True
+        status = resp.status_code
+        if status >= 500 or status in (403, 408, 429):
+            return True
+
+    if isinstance(exc, requests.RequestException):
+        return True
+
+    return False
 
 
 def _print_dry_run_report(
@@ -69,9 +102,7 @@ def _print_dry_run_report(
             f"상단 '일반공지' 제외: {report.skipped_pinned_rows}개 | "
             f"추출된 일반 게시글: {len(report.notices)}개"
         )
-    print(
-        f"최초 실행 시 시드(Seed) 저장 대상: 최신 {seed_count}건 (푸시 미발송)"
-    )
+    print(f"최초 실행 시 시드(Seed) 저장 대상: 최신 {seed_count}건 (푸시 미발송)")
     print("=" * 88)
 
     for idx, notice in enumerate(report.notices, start=1):
@@ -158,6 +189,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     _configure_console_utf8()
+    logging.addLevelName(logging.WARNING, "WARN")
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
@@ -167,47 +199,84 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     target_sources = _resolve_target_sources(args.source)
 
+    # Firebase 인증 초기화 실패는 치명적 설정 오류이므로 즉시 예외 발생(종료 코드 1)
     if not args.dry_run:
         from firebase_service import init_firebase_app, sync_source_notices
 
         init_firebase_app(args.service_account)
 
+    succeeded_sources: list[str] = []
+    transient_skipped_sources: list[str] = []
+    fatal_failed_sources: list[str] = []
+
     for source_config in target_sources:
+        sid = source_config.source_id
         logging.info(
             "[%s] 데이터 수집 시작 (%s): %s",
-            source_config.source_id,
+            sid,
             source_config.provider,
             source_config.list_url,
         )
-        report = collect_notices_for_source(
-            source_config,
-            html_file=args.html_file,
-        )
-        if not report.notices:
-            logging.error(
-                "[%s] 추출된 게시글이 0건입니다. 대상 페이지/API 응답을 확인해주세요.",
-                source_config.source_id,
+
+        try:
+            report = collect_notices_for_source(
+                source_config,
+                html_file=args.html_file,
             )
-            return 1
+            if not report.notices:
+                logging.warning(
+                    "[%s] 추출된 게시글이 0건입니다(일시 점검 또는 빈 응답 가능성). 다음 채널로 계속 진행합니다.",
+                    sid,
+                )
+                transient_skipped_sources.append(sid)
+                continue
 
-        if args.dry_run:
-            _print_dry_run_report(source_config, report, as_json=args.json)
-            continue
+            if args.dry_run:
+                _print_dry_run_report(source_config, report, as_json=args.json)
+                succeeded_sources.append(sid)
+                continue
 
-        summary = sync_source_notices(
-            report.notices,
-            source_config,
-            send_push=not args.no_push,
-        )
-        logging.info(
-            "[%s] 동기화 완료 | 시드모드=%s | 저장=%d건 | 푸시공지=%d건 | 발송메시지=%d건",
-            summary.source_id,
-            summary.seeded,
-            summary.saved_count,
-            summary.pushed_notice_count,
-            summary.pushed_message_count,
-        )
+            summary = sync_source_notices(
+                report.notices,
+                source_config,
+                send_push=not args.no_push,
+            )
+            logging.info(
+                "[%s] 동기화 완료 | 시드모드=%s | 저장=%d건 | 푸시공지=%d건 | 발송메시지=%d건",
+                summary.source_id,
+                summary.seeded,
+                summary.saved_count,
+                summary.pushed_notice_count,
+                summary.pushed_message_count,
+            )
+            succeeded_sources.append(sid)
 
+        except Exception as exc:
+            if is_transient_network_error(exc):
+                logging.warning(
+                    "[%s] 일시적 네트워크/대상 서버 지연 발생 (나머지 채널 계속 수집, 정상 종료 처리): %s",
+                    sid,
+                    exc,
+                )
+                transient_skipped_sources.append(sid)
+            else:
+                logging.exception(
+                    "[%s] 치명적 오류 발생 (나머지 채널은 계속 시도합니다): %s",
+                    sid,
+                    exc,
+                )
+                fatal_failed_sources.append(sid)
+
+    logging.info(
+        "전체 실행 요약 | 성공=%s | 일시지연건너뜀=%s | 치명적오류=%s",
+        succeeded_sources or "없음",
+        transient_skipped_sources or "없음",
+        fatal_failed_sources or "없음",
+    )
+
+    # 코드 버그나 Firebase 권한/인증 오류 등 치명적 예외가 있었을 때만 1을 반환
+    if fatal_failed_sources:
+        return 1
     return 0
 
 
